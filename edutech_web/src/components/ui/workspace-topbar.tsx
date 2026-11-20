@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import type { AccountProfile } from "@/lib/auth/session";
 import { StudentSourceSwitcher } from "@/components/ui/student-source-switcher";
 import { StudentSubjectSwitcher } from "@/components/ui/student-subject-switcher";
@@ -12,6 +12,7 @@ import type {
   StudentSubjectOption,
   StudentTeacherSourceOption,
 } from "@/lib/student/subject-context";
+import { resolveContextualHelp } from "@/lib/docs/contextual-help";
 
 function formatToday() {
   return new Intl.DateTimeFormat("en-IN", {
@@ -71,7 +72,9 @@ export function WorkspaceTopbar({
   const initial = resolvedProfileLabel.charAt(0).toUpperCase();
   const hasFilters = sourceOptions.length > 0 || subjectOptions.length > 0;
   const searchParams = useSearchParams();
+  const pathname = usePathname();
   const currentQuery = searchParams.get("q") ?? "";
+  const contextualHelp = resolveContextualHelp(pathname, profile.role);
 
   return (
     <div className="appTopbar">
@@ -149,6 +152,15 @@ export function WorkspaceTopbar({
             {unreadCount > 0 ? <i>{unreadCount > 9 ? "9+" : unreadCount}</i> : null}
           </Link>
         ) : null}
+        <Link
+          aria-label={`Help for ${contextualHelp.label}`}
+          className="appTopbarAction appTopbarHelpAction"
+          href={contextualHelp.href}
+          title={`Open help for ${contextualHelp.label}`}
+        >
+          <span className="appTopbarActionIcon" aria-hidden="true">?</span>
+          <span>Help</span>
+        </Link>
         {actions.map((action) => (
           <Link className="appTopbarAction" href={action.href} key={action.href}>
             <span className="appTopbarActionIcon" aria-hidden="true">
