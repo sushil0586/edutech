@@ -9,10 +9,9 @@ test.describe("Registration smoke journeys", () => {
     await expect(page.getByText(/complete profile|class level|exam interest/i).first()).toBeVisible();
   });
 
-  test("@smoke teacher registration can reach profile completion flow", async ({ page }) => {
-    await registerBaseRole(page, "teacher");
-
-    await expect(page).toHaveURL(/\/complete-profile/);
-    await expect(page.getByText(/complete profile|teaching focus|teaching scope/i).first()).toBeVisible();
+  test("@smoke teacher signup link does not offer teacher self-registration", async ({ page }) => {
+    await page.goto("/signup?role=teacher");
+    await expect(page.locator('input[name="role"]')).toHaveValue("student");
+    await expect(page.getByText(/teacher, parent, or institute accounts, contact your institute administrator/i)).toBeVisible();
   });
 });

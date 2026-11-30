@@ -88,20 +88,34 @@ parse_args() {
 }
 
 run_backend_bundle() {
-  local backend_python
-  backend_python="$(resolve_backend_python)"
-  ensure_backend_django "$backend_python"
-
-  echo "==> Running backend immediate-release regression bundle"
+  echo "==> Running backend immediate-release regression bundle in guarded PostgreSQL"
   (
-    cd "$BACKEND_DIR"
-    "$backend_python" manage.py test \
-      apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_submit_attempt_generates_immediate_result_records \
-      apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_immediate_result_mode_publishes_each_retry_and_recalculates_ranks
+    cd "$ROOT_DIR"
+    python3 deployment/nl01r/build_runner.py
+    python3 -u deployment/nl01r/probe_docker_boundary.py --runner --lifecycle --app-migrate \
+      --ci-label=apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_submit_attempt_generates_immediate_result_records \
+      --ci-label=apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_immediate_result_mode_publishes_each_retry_and_recalculates_ranks
   )
 }
 
 run_playwright_bundle() {
+  if [[ -z "${PLAYWRIGHT_BASE_URL:-}" ]]; then
+    echo "BLOCKED: PLAYWRIGHT_BASE_URL is required for browser validation." >&2
+    return 1
+  fi
+  local credential_var
+  for credential_var in PLAYWRIGHT_ADMIN_USERNAME PLAYWRIGHT_ADMIN_PASSWORD \
+    PLAYWRIGHT_INSTITUTE_USERNAME PLAYWRIGHT_INSTITUTE_PASSWORD \
+    PLAYWRIGHT_TEACHER_USERNAME PLAYWRIGHT_TEACHER_PASSWORD \
+    PLAYWRIGHT_STUDENT_USERNAME PLAYWRIGHT_STUDENT_PASSWORD \
+    PLAYWRIGHT_AWS_STUDENT_USERNAME PLAYWRIGHT_AWS_STUDENT_PASSWORD \
+    PLAYWRIGHT_COMPETITIVE_STUDENT_USERNAME PLAYWRIGHT_COMPETITIVE_STUDENT_PASSWORD \
+    PLAYWRIGHT_CERTIFICATION_STUDENT_USERNAME PLAYWRIGHT_CERTIFICATION_STUDENT_PASSWORD; do
+    if [[ -z "${!credential_var:-}" ]]; then
+      echo "BLOCKED: designated QA credential $credential_var is required for browser validation." >&2
+      return 1
+    fi
+  done
   echo "==> Running institute AWS immediate-release Playwright validation"
   (
     cd "$WEB_DIR"

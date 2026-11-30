@@ -1,8 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { expectStudentWorkspace, expectTeacherWorkspace } from "../helpers/navigation";
+import { expectStudentWorkspace } from "../helpers/navigation";
 import {
   completeStudentProfile,
-  completeTeacherProfile,
   registerBaseRole,
 } from "../helpers/registration";
 
@@ -28,24 +27,9 @@ test.describe("Public registration onboarding completion", () => {
     await expect(page.getByText(identity.email).first()).toBeVisible();
   });
 
-  test("@workflow @mutable public teacher signup can complete onboarding and enter the teacher workspace", async ({
-    page,
-  }) => {
-    test.setTimeout(180000);
-
-    const identity = await registerBaseRole(page, "teacher");
-
-    await expect(page).toHaveURL(/\/complete-profile/);
-    await expect(page.getByText(/complete profile|teaching focus|teaching scope/i).first()).toBeVisible();
-    await completeTeacherProfile(page);
-
-    await expect
-      .poll(() => /\/teacher(\/|$)/.test(new URL(page.url()).pathname), { timeout: 30000 })
-      .toBe(true);
-    await expectTeacherWorkspace(page);
-
-    await page.goto("/teacher/dashboard");
-    await expect(page.getByRole("heading", { name: /delivery dashboard/i }).first()).toBeVisible();
-    await expect(page.getByText(identity.email).first()).toBeVisible();
+  test("@workflow teacher signup link offers student registration and administrator guidance", async ({ page }) => {
+    await page.goto("/signup?role=teacher");
+    await expect(page.locator('input[name="role"]')).toHaveValue("student");
+    await expect(page.getByText(/teacher, parent, or institute accounts, contact your institute administrator/i)).toBeVisible();
   });
 });

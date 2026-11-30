@@ -549,7 +549,7 @@ class StudentExamAccessKeySerializer(serializers.Serializer):
 
 
 class PublicRegistrationSerializer(serializers.Serializer):
-    role = serializers.ChoiceField(choices=("student", "parent", "teacher"))
+    role = serializers.ChoiceField(choices=("student",))
     first_name = serializers.CharField(max_length=100)
     last_name = serializers.CharField(max_length=100, required=False, allow_blank=True)
     email = serializers.EmailField()
@@ -646,6 +646,7 @@ class OnboardingProfileSerializer(serializers.Serializer):
     state = serializers.CharField(required=False, allow_blank=True, max_length=100)
     city = serializers.CharField(required=False, allow_blank=True, max_length=100)
     pincode = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    location_deferred = serializers.BooleanField(required=False, default=False)
     timezone = serializers.CharField(required=False, allow_blank=True, max_length=100)
     phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
 
@@ -661,7 +662,15 @@ class OnboardingProfileSerializer(serializers.Serializer):
         missing_location = [
             field for field in required_location_fields if not str(attrs.get(field) or "").strip()
         ]
-        if missing_location:
+        deferred = attrs.get("location_deferred", False)
+        if deferred and role != "student":
+            errors["location_deferred"] = "Location deferral is available to students only."
+        elif deferred and getattr(getattr(account_profile, "location_profile", None), "confirmed_at", None):
+            errors["location_deferred"] = "A location is already confirmed; select a valid location to update it."
+        elif deferred:
+            for field in required_location_fields:
+                attrs[field] = ""
+        elif missing_location:
             errors.update({field: f"{field.replace('_', ' ').title()} is required." for field in missing_location})
         elif not errors:
             try:

@@ -586,7 +586,7 @@ class EconomyServicesTestCase(TestCase):
             ["EXAM_BLUEPRINT_EXPORT"],
         )
 
-    def test_question_bank_feature_lookup_uses_cache_and_invalidates_on_revoke(self):
+    def test_question_bank_feature_lookup_reflects_revoke_immediately(self):
         cache.clear()
         public_hub = self.builder.create_institute(
             code="PUBEQ4C",
@@ -603,7 +603,7 @@ class EconomyServicesTestCase(TestCase):
 
         with CaptureQueriesContext(connection) as cached_query_context:
             self.assertTrue(institute_has_question_bank_feature(public_hub, "exam_blueprint_export"))
-        self.assertEqual(len(cached_query_context), 0)
+        self.assertGreater(len(cached_query_context), 0)
 
         update_institute_question_feature_entitlement_status(
             entitlement=entitlement,
@@ -614,7 +614,7 @@ class EconomyServicesTestCase(TestCase):
             self.assertFalse(institute_has_question_bank_feature(public_hub, "exam_blueprint_export"))
         self.assertGreater(len(post_revoke_query_context), 0)
 
-    def test_bulk_master_question_access_summaries_cache_and_invalidate_entitlements(self):
+    def test_bulk_master_question_access_summaries_reflect_revoke_immediately(self):
         cache.clear()
         public_hub = self.builder.create_institute(
             code="PUBEQ4QB",
@@ -667,6 +667,10 @@ class EconomyServicesTestCase(TestCase):
             master_questions=[master_question],
         )
         self.assertTrue(first_summary[str(master_question.id)]["has_access"])
+        other_institute = self.builder.create_institute(code="SCH904OTHER", name="Unsubscribed School")
+        other_summary = bulk_get_master_question_access_summaries(other_institute, master_questions=[master_question])
+        self.assertFalse(other_summary[str(master_question.id)]["has_access"])
+        self.assertFalse(other_summary[str(master_question.id)]["has_entitlement"])
 
         with CaptureQueriesContext(connection) as cached_query_context:
             second_summary = bulk_get_master_question_access_summaries(
@@ -674,7 +678,7 @@ class EconomyServicesTestCase(TestCase):
                 master_questions=[master_question],
             )
         self.assertTrue(second_summary[str(master_question.id)]["has_access"])
-        self.assertEqual(len(cached_query_context), 0)
+        self.assertGreater(len(cached_query_context), 0)
 
         update_institute_question_bank_entitlement_status(
             entitlement=entitlement,
@@ -689,7 +693,7 @@ class EconomyServicesTestCase(TestCase):
         self.assertFalse(revoked_summary[str(master_question.id)]["has_access"])
         self.assertGreater(len(post_revoke_query_context), 0)
 
-    def test_package_scope_changes_invalidate_cached_entitlement_snapshots(self):
+    def test_package_scope_changes_are_visible_without_manual_invalidation(self):
         cache.clear()
         public_hub = self.builder.create_institute(
             code="PUBEQ4QS",
@@ -755,8 +759,8 @@ class EconomyServicesTestCase(TestCase):
                 private_institute,
                 master_question=science_master_question,
             )
-        self.assertEqual(stale_matches, [])
-        self.assertEqual(len(stale_cache_query_context), 0)
+        self.assertEqual([item.id for item in stale_matches], [package.id])
+        self.assertGreater(len(stale_cache_query_context), 0)
 
         invalidate_question_bank_package_entitlement_snapshots(question_bank_package=package)
 

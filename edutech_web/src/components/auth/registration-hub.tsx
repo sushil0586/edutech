@@ -77,7 +77,6 @@ export function RegistrationHub({
 }: RegistrationHubProps) {
   const [state, formAction] = useActionState(registerAction, initialRegistrationActionState);
   const [selectedRole, setSelectedRole] = useState(initialRole ?? "student");
-  const [schoolCode, setSchoolCode] = useState("");
   const [browserFamily] = useState(() => detectBrowserFamily());
   const [deviceCategory] = useState(() => detectDeviceCategory());
   const [detectedTimezone] = useState(() =>
@@ -94,10 +93,7 @@ export function RegistrationHub({
     [lanes, selectedRole],
   );
 
-  const selectedSchool =
-    registrationOptions.schools.find((school) => school.code === schoolCode) ?? null;
-  const selectedSchoolName =
-    selectedSchool?.name ?? registrationOptions.public_institute.name;
+  const selectedSchoolName = registrationOptions.public_institute.name;
   const loginHref = buildLoginHref(selectedLane.loginHref, selectedRole);
 
   useEffect(() => {
@@ -144,9 +140,10 @@ export function RegistrationHub({
             <span className="eyebrow">Quick signup</span>
             <h1>Create your shared Nexora account in one minute</h1>
             <p>
-              Pick a role, complete the login essentials, and continue to one guided
+              Complete the login essentials, and continue to one guided
               profile completion step after login.
             </p>
+            <p>For teacher, parent, or institute accounts, contact your institute administrator.</p>
           </div>
 
           <div className="registrationTopIntroMeta">
@@ -206,24 +203,7 @@ export function RegistrationHub({
         <div className="registrationWorkflowGrid registrationWorkflowGridQuick">
           <article className="registrationWorkflowPanel featurePlaceholder registrationQuickFormPanel">
             <div className="registrationFormStack registrationFormStackCompact">
-              <label className="registrationField">
-                <span>School / institute</span>
-                <select
-                  name="school_code"
-                  onChange={(event) => setSchoolCode(event.target.value)}
-                  value={schoolCode}
-                >
-                  <option value="">Use the default public institute</option>
-                  {registrationOptions.schools.map((school) => (
-                    <option key={school.id} value={school.code}>
-                      {school.name}
-                    </option>
-                  ))}
-                </select>
-                <small className="registrationFieldHint">
-                  Leave this blank if the learner is coming directly from the public site.
-                </small>
-              </label>
+              <p>Public signup creates an account with {selectedSchoolName}.</p>
 
               <div className="registrationFormRow">
                 <label className="registrationField">
