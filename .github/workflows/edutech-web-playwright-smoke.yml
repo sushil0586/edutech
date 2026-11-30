@@ -60,7 +60,15 @@ jobs:
           PLAYWRIGHT_TEACHER_PASSWORD: ${{ secrets.PLAYWRIGHT_TEACHER_PASSWORD }}
           PLAYWRIGHT_STUDENT_USERNAME: ${{ secrets.PLAYWRIGHT_STUDENT_USERNAME }}
           PLAYWRIGHT_STUDENT_PASSWORD: ${{ secrets.PLAYWRIGHT_STUDENT_PASSWORD }}
-        run: npm run test:e2e:smoke
+        shell: bash
+        run: |
+          for credential_var in PLAYWRIGHT_INSTITUTE_USERNAME PLAYWRIGHT_INSTITUTE_PASSWORD PLAYWRIGHT_TEACHER_USERNAME PLAYWRIGHT_TEACHER_PASSWORD PLAYWRIGHT_STUDENT_USERNAME PLAYWRIGHT_STUDENT_PASSWORD; do
+            if [[ -z "${!credential_var:-}" ]]; then
+              echo "::error::BLOCKED: designated QA credential $credential_var is required."
+              exit 1
+            fi
+          done
+          npm run test:e2e:smoke
 
       - name: Upload Playwright report
         if: always() && steps.smoke-env.outputs.should_run == 'true'

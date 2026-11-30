@@ -103,10 +103,19 @@ run_playwright_bundle() {
     echo "BLOCKED: PLAYWRIGHT_BASE_URL is required for browser validation." >&2
     return 1
   fi
-  if [[ -z "${PLAYWRIGHT_AWS_STUDENT_USERNAME:-}" || -z "${PLAYWRIGHT_AWS_STUDENT_PASSWORD:-}" ]]; then
-    echo "A designated AWS-family QA student credential is required for browser validation." >&2
-    return 1
-  fi
+  local credential_var
+  for credential_var in PLAYWRIGHT_ADMIN_USERNAME PLAYWRIGHT_ADMIN_PASSWORD \
+    PLAYWRIGHT_INSTITUTE_USERNAME PLAYWRIGHT_INSTITUTE_PASSWORD \
+    PLAYWRIGHT_TEACHER_USERNAME PLAYWRIGHT_TEACHER_PASSWORD \
+    PLAYWRIGHT_STUDENT_USERNAME PLAYWRIGHT_STUDENT_PASSWORD \
+    PLAYWRIGHT_AWS_STUDENT_USERNAME PLAYWRIGHT_AWS_STUDENT_PASSWORD \
+    PLAYWRIGHT_COMPETITIVE_STUDENT_USERNAME PLAYWRIGHT_COMPETITIVE_STUDENT_PASSWORD \
+    PLAYWRIGHT_CERTIFICATION_STUDENT_USERNAME PLAYWRIGHT_CERTIFICATION_STUDENT_PASSWORD; do
+    if [[ -z "${!credential_var:-}" ]]; then
+      echo "BLOCKED: designated QA credential $credential_var is required for browser validation." >&2
+      return 1
+    fi
+  done
   echo "==> Running institute AWS immediate-release Playwright validation"
   (
     cd "$WEB_DIR"
