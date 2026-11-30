@@ -551,6 +551,10 @@ export function AcademicEntitySection<TItem>({
                               onChange={(event) => updateField(field.key, event.target.value)}
                             >
                               <option value="">{field.placeholder ?? "Select an option"}</option>
+                              {config.resource === "subjects" && field.key === "program" && stringValue(value) &&
+                              !field.options?.some((option) => option.value === stringValue(value)) ? (
+                                <option value={stringValue(value)}>Previously selected archived program</option>
+                              ) : null}
                               {field.options?.map((option) => (
                                 <option key={option.value} value={option.value}>
                                   {option.label}
@@ -875,7 +879,7 @@ export function AcademicSetupWorkspace({
         label: "Program",
         type: "select",
         placeholder: "Optional program",
-        options: programOptions,
+        options: programOptions.filter((option) => programs.some((program) => program.id === option.value && program.is_active)),
       },
       { key: "sort_order", label: "Sort order", type: "number", placeholder: "0" },
       { key: "description", label: "Description", type: "textarea", placeholder: "Short internal description." },
