@@ -206,6 +206,8 @@ PUBLIC_REGISTRATION_DEFAULT_CATALOG = {
     "class_levels": [str(level) for level in range(1, 13)],
     "boards": ["CBSE", "ICSE", "State Board", "IB", "IGCSE"],
     "student_exam_interests": [
+        "NEET",
+        "JEE",
         "Olympiad",
         "NSTSE",
         "School exams",
@@ -251,18 +253,6 @@ def get_or_create_public_registration_institute():
             "is_active": True,
         },
     )
-    if institute.name != PUBLIC_REGISTRATION_INSTITUTE_NAME:
-        institute.name = PUBLIC_REGISTRATION_INSTITUTE_NAME
-        institute.metadata = {
-            **(institute.metadata or {}),
-            "is_public_registration": True,
-            "is_demo": True,
-            "registration_catalog": {
-                **PUBLIC_REGISTRATION_DEFAULT_CATALOG,
-                **(institute.metadata or {}).get("registration_catalog", {}),
-            },
-        }
-        institute.save(update_fields=["name", "metadata", "updated_at"])
     return institute
 
 
@@ -273,6 +263,11 @@ def get_public_registration_catalog():
         **PUBLIC_REGISTRATION_DEFAULT_CATALOG,
         **catalog,
     }
+    interests = list(merged_catalog["student_exam_interests"])
+    for exam in ("NEET", "JEE"):
+        if not any(str(value).strip().casefold() == exam.casefold() for value in interests):
+            interests.append(exam)
+    merged_catalog["student_exam_interests"] = interests
     merged_catalog["subject_catalog"] = {
         **PUBLIC_REGISTRATION_DEFAULT_CATALOG["subject_catalog"],
         **catalog.get("subject_catalog", {}),
@@ -320,18 +315,12 @@ def get_public_registration_options():
 
 
 def _resolve_public_registration_institute(validated_data):
+    # School names and codes supplied by an anonymous caller are descriptive
+    # information, not proof of membership in an institute.
     school_code = (validated_data.get("school_code") or "").strip()
-    school_name = (validated_data.get("school_name") or "").strip()
-
-    institute = None
-    if school_code:
-        institute = Institute.objects.filter(code__iexact=school_code).first()
-    if institute is None and school_name:
-        institute = Institute.objects.filter(name__iexact=school_name).first()
-    if institute is None:
-        institute = get_or_create_public_registration_institute()
-
-    return institute
+    if school_code and school_code.casefold() != PUBLIC_REGISTRATION_INSTITUTE_CODE.casefold():
+        raise ValidationError({"school_code": ["Contact your institute administrator for an account."]})
+    return get_or_create_public_registration_institute()
 
 
 @transaction.atomic
@@ -568,6 +557,8 @@ def upsert_account_acquisition(
 @transaction.atomic
 def create_public_registration_account(validated_data):
     role = validated_data["role"]
+    if role == AccountRole.TEACHER:
+        raise ValidationError({"role": ["Teacher accounts must be created by an institute administrator."]})
     email = validated_data["email"]
     first_name = validated_data["first_name"].strip()
     last_name = validated_data.get("last_name", "").strip()

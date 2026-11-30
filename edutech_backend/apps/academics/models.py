@@ -8,7 +8,7 @@ from apps.academics.services import (
     validate_academic_year_overlap,
 )
 from apps.institutes.models import Institute
-from common.models import BaseModel
+from common.models import BaseModel, validate_active_new_relations
 
 
 class AcademicYear(BaseModel):
@@ -226,6 +226,7 @@ class Subject(BaseModel):
 
     def clean(self):
         super().clean()
+        validate_active_new_relations(self, "institute", "program")
         if self.program_id and self.institute_id and self.program.institute_id != self.institute_id:
             raise ValidationError({"program": "Program must belong to the same institute."})
 

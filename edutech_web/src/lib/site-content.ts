@@ -4,6 +4,7 @@ export const primaryNavigation = [
   { href: "/pricing", label: "Plans" },
   { href: "/schools", label: "Schools" },
   { href: "/resources", label: "Resources" },
+  { href: "/doc", label: "Docs" },
 ] as const;
 
 export const launchScopeStatement =

@@ -18,6 +18,7 @@ if (/^(staging|production)$/.test(process.env.APP_ENVIRONMENT ?? "")) {
 }
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   poweredByHeader: false,
   turbopack: {
     root: process.cwd(),
@@ -38,10 +39,6 @@ const nextConfig: NextConfig = {
           {
             key: "Referrer-Policy",
             value: "strict-origin-when-cross-origin",
-          },
-          {
-            key: "Strict-Transport-Security",
-            value: "max-age=31536000; includeSubDomains; preload",
           },
           {
             key: "Permissions-Policy",

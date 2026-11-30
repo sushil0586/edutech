@@ -219,11 +219,32 @@ async function expectStudentReviewReadyPractice(page: Page, examId: string, exam
 }
 
 async function startPracticeFromVisibleCta(page: Page, examTitle: string) {
+  const escapedExamTitle = examTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const practiceRow = page.getByRole("button", {
-    name: new RegExp(examTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
+    name: new RegExp(escapedExamTitle, "i"),
   }).first();
-  await expect(practiceRow).toBeVisible();
-  await practiceRow.click();
+  if (await practiceRow.isVisible().catch(() => false)) {
+    await practiceRow.click();
+  }
+
+  const selectedPracticeDialog = page.getByRole("dialog").filter({
+    has: page.getByRole("link", { name: /start practice/i }),
+  }).first();
+  if (await selectedPracticeDialog.count()) {
+    await selectedPracticeDialog.getByRole("link", { name: /start practice/i }).first().click();
+    await expect(page).toHaveURL(/\/app\/exams\/[^/?#]+(?:\?.*)?$/);
+    const detailStartButton = page.getByRole("button", { name: /^start$/i }).first();
+    await expect(detailStartButton).toBeVisible();
+    await detailStartButton.click();
+    await expect(page).toHaveURL(/\/app\/attempts\/[^/?#]+(?:\?.*)?$/);
+    return;
+  }
+
+  const startPracticeButton = page.getByRole("button", {
+    name: /start practice now|start practice/i,
+  }).first();
+  await expect(startPracticeButton).toBeVisible();
+  await startPracticeButton.click();
 
   const reachedAttempt = await page
     .waitForURL(/\/app\/attempts\/[^/?#]+(?:\?.*)?$/, { timeout: 7000 })
@@ -560,7 +581,7 @@ test.describe("Student mutable practice actions", () => {
         await expect(page).toHaveURL(/message=/);
       }
 
-      const postSubmitSyncMarksButton = page.getByRole("button", { name: /sync marks/i });
+      const postSubmitSyncMarksButton = page.getByRole("button", { name: /^sync scores$/i });
       if (await postSubmitSyncMarksButton.count()) {
         await postSubmitSyncMarksButton.click();
         await expect(page).toHaveURL(/message=/);
@@ -570,7 +591,11 @@ test.describe("Student mutable practice actions", () => {
       await expectStudentWorkspace(page);
       await expectStudentReviewReadyPractice(page, examId!, examTitle);
 
-      await page.goto(`/app/attempts/${attemptId}/review`);
+      await page.goto("/app/practice?practice_filter=review");
+      await expect(page.getByRole("heading", { name: /practice/i }).first()).toBeVisible();
+      await expectPracticeTitleVisible(page, examTitle);
+      await openPracticeReportAction(page, examTitle, /review practice|open summary/i);
+
       await expect(page).toHaveURL(new RegExp(`/app/attempts/${attemptId}/review(?:\\?.*)?$`));
       await expect(page.getByRole("heading", { name: /review/i }).first()).toBeVisible();
       await expect(page.getByText(/review state|recommended actions/i).first()).toBeVisible();

@@ -3,7 +3,6 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.validators import UniqueTogetherValidator
 
-from apps.accounts.models import AccountRole
 from apps.accounts.scopes import get_account_profile
 from apps.academics.assessment_family_contracts import (
     validate_program_assessment_family_question_contract,
@@ -389,7 +388,7 @@ class ExamSectionSerializer(serializers.ModelSerializer):
         model = ExamSection
         fields = "__all__"
 
-    def get_linked_questions_count(self, obj) -> int:
+    def get_linked_questions_count(self, obj):
         exam = getattr(obj, "exam", None)
         if exam is not None:
             cached_counts = getattr(exam, "_linked_question_count_by_section_cache", None)
@@ -467,7 +466,7 @@ class ExamAccessSlotSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id", "exam", "created_at", "updated_at", "occupancy")
 
-    def get_occupancy(self, obj) -> dict:
+    def get_occupancy(self, obj):
         return summarize_exam_slot_occupancy(obj)
 
 
@@ -663,11 +662,11 @@ class ExamQuestionSerializer(serializers.ModelSerializer):
             "updated_at",
         )
 
-    def get_question_text_summary(self, obj) -> str:
+    def get_question_text_summary(self, obj):
         text = obj.question.question_text.strip()
         return text[:120] + ("..." if len(text) > 120 else "")
 
-    def get_has_explanation(self, obj) -> bool:
+    def get_has_explanation(self, obj):
         return bool(obj.question.explanation.strip())
 
 
@@ -1340,16 +1339,16 @@ class AdvancedExamTemplateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Blueprint must define at least one section.")
         return value
 
-    def get_can_manage(self, obj) -> bool:
+    def get_can_manage(self, obj):
         request = self.context.get("request")
         profile = get_account_profile(getattr(request, "user", None))
         if profile is None or not profile.is_active:
             return False
-        if profile.role == AccountRole.PLATFORM_ADMIN:
+        if profile.role == "platform_admin":
             return True
-        if profile.role == AccountRole.INSTITUTE_ADMIN:
+        if profile.role == "institute_admin":
             return obj.audience_context == "institute" and profile.institute_id == obj.institute_id
-        if profile.role == AccountRole.TEACHER:
+        if profile.role == "teacher":
             return (
                 obj.audience_context == "teacher"
                 and profile.teacher_profile_id is not None
@@ -1408,7 +1407,7 @@ class ExamPresetPackSerializer(serializers.ModelSerializer):
         institute = attrs.get("institute", getattr(self.instance, "institute", None))
         if scope_type == ExamPresetPackScope.PLATFORM:
             attrs["institute"] = None
-        elif institute is None and getattr(profile, "role", None) == AccountRole.INSTITUTE_ADMIN:
+        elif institute is None and getattr(profile, "role", None) == "institute_admin":
             attrs["institute"] = getattr(profile, "institute", None)
         elif institute is None:
             raise serializers.ValidationError(
@@ -1416,14 +1415,14 @@ class ExamPresetPackSerializer(serializers.ModelSerializer):
             )
         return attrs
 
-    def get_can_manage(self, obj) -> bool:
+    def get_can_manage(self, obj):
         request = self.context.get("request")
         profile = get_account_profile(getattr(request, "user", None))
         if profile is None or not profile.is_active:
             return False
-        if profile.role == AccountRole.PLATFORM_ADMIN:
+        if profile.role == "platform_admin":
             return True
-        if profile.role == AccountRole.INSTITUTE_ADMIN:
+        if profile.role == "institute_admin":
             return (
                 obj.scope_type == ExamPresetPackScope.INSTITUTE
                 and profile.institute_id == obj.institute_id
@@ -1471,7 +1470,7 @@ class ExamReadSerializer(serializers.ModelSerializer):
         model = Exam
         fields = "__all__"
 
-    def get_active_questions_count(self, obj) -> int:
+    def get_active_questions_count(self, obj):
         annotated = getattr(obj, "active_questions_count", None)
         if annotated is not None:
             return annotated
@@ -1480,7 +1479,7 @@ class ExamReadSerializer(serializers.ModelSerializer):
             return len([question for question in prefetched if getattr(question, "is_active", True)])
         return obj.exam_questions.filter(is_active=True).count()
 
-    def get_assigned_student_count(self, obj) -> int:
+    def get_assigned_student_count(self, obj):
         annotated = getattr(obj, "assigned_student_count", None)
         if annotated is not None:
             return annotated
@@ -1489,10 +1488,10 @@ class ExamReadSerializer(serializers.ModelSerializer):
             return len([assignment for assignment in prefetched if getattr(assignment, "is_active", True)])
         return obj.student_assignments.filter(is_active=True).count()
 
-    def get_security_policy(self, obj) -> dict:
+    def get_security_policy(self, obj):
         return resolve_security_policy(obj)
 
-    def get_economy_policy(self, obj) -> dict | None:
+    def get_economy_policy(self, obj):
         policy = getattr(obj, "_resolved_access_policy", None)
         if policy is None and not getattr(obj, "_resolved_access_policy_loaded", False):
             policy = get_exam_access_policy(obj)
@@ -1518,46 +1517,46 @@ class ExamReadSerializer(serializers.ModelSerializer):
             }
         ).data
 
-    def get_source_label(self, obj) -> str:
+    def get_source_label(self, obj):
         return resolve_exam_source_metadata(obj)["source_label"]
 
-    def get_source_name(self, obj) -> str:
+    def get_source_name(self, obj):
         return resolve_exam_source_metadata(obj)["source_name"]
 
-    def get_experience_profile(self, obj) -> dict:
+    def get_experience_profile(self, obj):
         return resolve_exam_experience_profile(obj)
 
-    def get_rank_visibility_mode(self, obj) -> str:
+    def get_rank_visibility_mode(self, obj):
         return resolve_exam_result_visibility_policy(obj)["rank_visibility_mode"]
 
-    def get_percentile_visibility_mode(self, obj) -> str:
+    def get_percentile_visibility_mode(self, obj):
         return resolve_exam_result_visibility_policy(obj)["percentile_visibility_mode"]
 
-    def get_benchmark_visibility_mode(self, obj) -> str:
+    def get_benchmark_visibility_mode(self, obj):
         return resolve_exam_result_visibility_policy(obj)["benchmark_visibility_mode"]
 
-    def get_rank_freeze_policy(self, obj) -> str:
+    def get_rank_freeze_policy(self, obj):
         return resolve_exam_result_visibility_policy(obj)["rank_freeze_policy"]
 
-    def get_publish_readiness(self, obj) -> dict:
+    def get_publish_readiness(self, obj):
         return build_exam_publish_readiness(obj)
 
-    def get_access_mode(self, obj) -> str:
+    def get_access_mode(self, obj):
         return obj.resolved_access_mode
 
-    def get_daily_start_cap(self, obj) -> int | None:
+    def get_daily_start_cap(self, obj):
         thresholds = resolve_exam_runtime_thresholds(obj)
         return thresholds["daily_start_cap"]
 
-    def get_hourly_start_cap(self, obj) -> int | None:
+    def get_hourly_start_cap(self, obj):
         thresholds = resolve_exam_runtime_thresholds(obj)
         return thresholds["hourly_start_cap"]
 
-    def get_concurrent_active_attempt_cap(self, obj) -> int | None:
+    def get_concurrent_active_attempt_cap(self, obj):
         thresholds = resolve_exam_runtime_thresholds(obj)
         return thresholds["concurrent_active_attempt_cap"]
 
-    def get_subject_name(self, obj) -> str | None:
+    def get_subject_name(self, obj):
         summary = _exam_subject_summary_payload(obj)
         primary_subject = summary["primary_subject"]
         if primary_subject is not None:
@@ -1566,21 +1565,21 @@ class ExamReadSerializer(serializers.ModelSerializer):
             return "Mixed Subjects"
         return None
 
-    def get_primary_subject(self, obj) -> str | None:
+    def get_primary_subject(self, obj):
         primary_subject = _exam_subject_summary_payload(obj)["primary_subject"]
         return primary_subject["id"] if primary_subject is not None else None
 
-    def get_primary_subject_name(self, obj) -> str | None:
+    def get_primary_subject_name(self, obj):
         primary_subject = _exam_subject_summary_payload(obj)["primary_subject"]
         return primary_subject["name"] if primary_subject is not None else None
 
-    def get_is_multi_subject(self, obj) -> bool:
+    def get_is_multi_subject(self, obj):
         return _exam_subject_summary_payload(obj)["is_multi_subject"]
 
-    def get_section_subjects(self, obj) -> list:
+    def get_section_subjects(self, obj):
         return _exam_subject_summary_payload(obj)["section_subjects"]
 
-    def get_subject_summary(self, obj) -> dict:
+    def get_subject_summary(self, obj):
         return _exam_subject_summary_payload(obj)["subject_summary"]
 
 
@@ -1682,37 +1681,37 @@ class ExamListSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
-    def get_access_mode(self, obj) -> str:
+    def get_access_mode(self, obj):
         return obj.resolved_access_mode
 
-    def get_daily_start_cap(self, obj) -> int | None:
+    def get_daily_start_cap(self, obj):
         thresholds = resolve_exam_runtime_thresholds(obj)
         return thresholds["daily_start_cap"]
 
-    def get_hourly_start_cap(self, obj) -> int | None:
+    def get_hourly_start_cap(self, obj):
         thresholds = resolve_exam_runtime_thresholds(obj)
         return thresholds["hourly_start_cap"]
 
-    def get_concurrent_active_attempt_cap(self, obj) -> int | None:
+    def get_concurrent_active_attempt_cap(self, obj):
         thresholds = resolve_exam_runtime_thresholds(obj)
         return thresholds["concurrent_active_attempt_cap"]
 
-    def get_active_questions_count(self, obj) -> int:
+    def get_active_questions_count(self, obj):
         annotated = getattr(obj, "active_questions_count", None)
         if annotated is not None:
             return annotated
         return obj.exam_questions.filter(is_active=True).count()
 
-    def get_assigned_student_count(self, obj) -> int:
+    def get_assigned_student_count(self, obj):
         annotated = getattr(obj, "assigned_student_count", None)
         if annotated is not None:
             return annotated
         return obj.student_assignments.filter(is_active=True).count()
 
-    def get_security_policy(self, obj) -> dict:
+    def get_security_policy(self, obj):
         return resolve_security_policy(obj)
 
-    def get_subject_name(self, obj) -> str | None:
+    def get_subject_name(self, obj):
         summary = _exam_subject_summary_payload(obj)
         primary_subject = summary["primary_subject"]
         if primary_subject is not None:
@@ -1721,21 +1720,21 @@ class ExamListSerializer(serializers.ModelSerializer):
             return "Mixed Subjects"
         return None
 
-    def get_primary_subject(self, obj) -> str | None:
+    def get_primary_subject(self, obj):
         primary_subject = _exam_subject_summary_payload(obj)["primary_subject"]
         return primary_subject["id"] if primary_subject is not None else None
 
-    def get_primary_subject_name(self, obj) -> str | None:
+    def get_primary_subject_name(self, obj):
         primary_subject = _exam_subject_summary_payload(obj)["primary_subject"]
         return primary_subject["name"] if primary_subject is not None else None
 
-    def get_is_multi_subject(self, obj) -> bool:
+    def get_is_multi_subject(self, obj):
         return _exam_subject_summary_payload(obj)["is_multi_subject"]
 
-    def get_section_subjects(self, obj) -> list:
+    def get_section_subjects(self, obj):
         return _exam_subject_summary_payload(obj)["section_subjects"]
 
-    def get_subject_summary(self, obj) -> dict:
+    def get_subject_summary(self, obj):
         return _exam_subject_summary_payload(obj)["subject_summary"]
 
     def _serialize_economy_policy(self, policy):
@@ -1758,7 +1757,7 @@ class ExamListSerializer(serializers.ModelSerializer):
             }
         ).data
 
-    def get_economy_policy(self, obj) -> dict | None:
+    def get_economy_policy(self, obj):
         policy = getattr(obj, "_resolved_access_policy", None)
         if policy is None and not getattr(obj, "_resolved_access_policy_loaded", False):
             policy = get_exam_access_policy(obj)
@@ -1766,22 +1765,22 @@ class ExamListSerializer(serializers.ModelSerializer):
             return None
         return self._serialize_economy_policy(policy)
 
-    def get_source_label(self, obj) -> str:
+    def get_source_label(self, obj):
         return resolve_exam_source_metadata(obj)["source_label"]
 
-    def get_source_name(self, obj) -> str:
+    def get_source_name(self, obj):
         return resolve_exam_source_metadata(obj)["source_name"]
 
-    def get_rank_visibility_mode(self, obj) -> str:
+    def get_rank_visibility_mode(self, obj):
         return resolve_exam_result_visibility_policy(obj)["rank_visibility_mode"]
 
-    def get_percentile_visibility_mode(self, obj) -> str:
+    def get_percentile_visibility_mode(self, obj):
         return resolve_exam_result_visibility_policy(obj)["percentile_visibility_mode"]
 
-    def get_benchmark_visibility_mode(self, obj) -> str:
+    def get_benchmark_visibility_mode(self, obj):
         return resolve_exam_result_visibility_policy(obj)["benchmark_visibility_mode"]
 
-    def get_rank_freeze_policy(self, obj) -> str:
+    def get_rank_freeze_policy(self, obj):
         return resolve_exam_result_visibility_policy(obj)["rank_freeze_policy"]
 
 
@@ -2097,13 +2096,9 @@ class StudentExamAvailabilitySerializer(serializers.ModelSerializer):
         )
 
     def _student(self):
-        if "_student_profile" in self.context:
-            return self.context["_student_profile"]
         request = self.context.get("request")
         profile = getattr(getattr(request, "user", None), "account_profile", None)
-        student = getattr(profile, "student_profile", None)
-        self.context["_student_profile"] = student
-        return student
+        return getattr(profile, "student_profile", None)
 
     def _is_assigned_to_student(self, obj):
         cached = getattr(obj, "_student_exam_assigned_cache", None)
@@ -2137,81 +2132,44 @@ class StudentExamAvailabilitySerializer(serializers.ModelSerializer):
                     "unlock_state_status": "",
                 }
             else:
-                cache[cache_key] = resolve_exam_economy_access(
-                    student,
-                    obj,
-                    persist_unlock_state=self.context.get("persist_unlock_state", True),
-                )
+                cache[cache_key] = resolve_exam_economy_access(student, obj)
         return cache[cache_key]
 
     def _student_attempts(self, obj):
         student = self._student()
         if student is None:
             return []
-        cache = self.context.setdefault("_student_attempts_cache", {})
-        cache_key = str(obj.id)
-        if cache_key in cache:
-            return cache[cache_key]
         from apps.attempts.services import sync_attempt_access_state
 
-        attempts = [
+        return [
             sync_attempt_access_state(attempt)
             for attempt in getattr(obj, "_prefetched_attempts_for_student", [])
             if attempt.student_id == student.id
         ]
-        cache[cache_key] = attempts
-        return attempts
 
-    def _source_metadata(self, obj):
-        cache = self.context.setdefault("_exam_source_metadata_cache", {})
-        cache_key = str(obj.id)
-        if cache_key not in cache:
-            cache[cache_key] = resolve_exam_source_metadata(obj)
-        return cache[cache_key]
-
-    def _student_attempt_summary(self, obj):
-        cache = self.context.setdefault("_student_attempt_summary_cache", {})
-        cache_key = str(obj.id)
-        if cache_key in cache:
-            return cache[cache_key]
-        attempts = self._student_attempts(obj)
-        ordered = sorted(
-            attempts,
+    def _latest_attempt(self, obj):
+        attempts = sorted(
+            self._student_attempts(obj),
             key=lambda attempt: (attempt.attempt_no, attempt.created_at),
             reverse=True,
         )
-        summary = {
-            "attempts": attempts,
-            "latest": ordered[0] if ordered else None,
-            "latest_with_result": next(
-                (
-                    attempt
-                    for attempt in ordered
-                    if getattr(attempt, "result", None) is not None
-                ),
-                None,
-            ),
-            "active": next(
-                (
-                    attempt
-                    for attempt in attempts
-                    if attempt.status == "in_progress" and attempt.is_active
-                ),
-                None,
-            ),
-            "attempts_used": len(attempts),
-        }
-        cache[cache_key] = summary
-        return summary
-
-    def _latest_attempt(self, obj):
-        return self._student_attempt_summary(obj)["latest"]
+        return attempts[0] if attempts else None
 
     def _latest_attempt_with_result(self, obj):
-        return self._student_attempt_summary(obj)["latest_with_result"]
+        for attempt in sorted(
+            self._student_attempts(obj),
+            key=lambda attempt: (attempt.attempt_no, attempt.created_at),
+            reverse=True,
+        ):
+            if getattr(attempt, "result", None) is not None:
+                return attempt
+        return None
 
     def _active_attempt(self, obj):
-        return self._student_attempt_summary(obj)["active"]
+        for attempt in self._student_attempts(obj):
+            if attempt.status == "in_progress" and attempt.is_active:
+                return attempt
+        return None
 
     def _start_access(self, obj):
         cache = self.context.setdefault("_exam_start_access_cache", {})
@@ -2292,7 +2250,7 @@ class StudentExamAvailabilitySerializer(serializers.ModelSerializer):
         return _exam_subject_summary_payload(obj)["subject_summary"]
 
     def get_attempts_used(self, obj):
-        return self._student_attempt_summary(obj)["attempts_used"]
+        return len(self._student_attempts(obj))
 
     def get_remaining_attempts(self, obj):
         return remaining_attempts_for_student(obj, self.get_attempts_used(obj))
@@ -2413,19 +2371,19 @@ class StudentExamAvailabilitySerializer(serializers.ModelSerializer):
         return base_state
 
     def get_source_type(self, obj):
-        return self._source_metadata(obj)["source_type"]
+        return resolve_exam_source_metadata(obj)["source_type"]
 
     def get_source_label(self, obj):
-        return self._source_metadata(obj)["source_label"]
+        return resolve_exam_source_metadata(obj)["source_label"]
 
     def get_source_name(self, obj):
-        return self._source_metadata(obj)["source_name"]
+        return resolve_exam_source_metadata(obj)["source_name"]
 
     def get_source_teacher_id(self, obj):
-        return self._source_metadata(obj)["teacher_id"]
+        return resolve_exam_source_metadata(obj)["teacher_id"]
 
     def get_source_teacher_name(self, obj):
-        return self._source_metadata(obj)["teacher_name"]
+        return resolve_exam_source_metadata(obj)["teacher_name"]
 
     def get_experience_profile(self, obj):
         return resolve_exam_experience_profile(obj)
@@ -2683,6 +2641,7 @@ class StudentExamCatalogSerializer(StudentExamDashboardSerializer):
                 "reason_message": subscription["reason_message"],
             }
         return payload
+
 
 class StudentExamReadinessSerializer(StudentExamDetailSerializer):
     def _availability_serializer(self, obj):

@@ -22,14 +22,14 @@ from apps.institutes.models import Institute
 from apps.students.models import StudentProfile
 from apps.students.serializers import StudentProfileListSerializer, StudentProfileSerializer
 from apps.reports.services import create_audit_log
-from common.viewsets import SoftDeleteModelViewSetMixin
+from common.viewsets import InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin
 from common.throttles import BulkImportRateThrottle
 
 
 import_logger = logging.getLogger("nexora.imports")
 
 
-class StudentProfileViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class StudentProfileViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = StudentProfileSerializer
     permission_classes = [IsAuthenticated, CanManageStudents]
     filterset_fields = ["institute", "academic_year", "program", "cohort", "gender", "is_active"]

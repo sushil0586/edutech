@@ -78,10 +78,10 @@ from apps.students.models import StudentProfile
 from apps.reports.models import AuditLog
 from apps.reports.services import create_audit_log
 from common.responses import action_response
-from common.viewsets import SoftDeleteModelViewSetMixin
+from common.viewsets import InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin
 
 
-class ExamViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class ExamViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     ADVANCED_BUILDER_FEATURE_CODE = "ADVANCED_EXAM_BUILDER"
     permission_classes = [IsAuthenticated, CanBuildExams]
     filterset_fields = [

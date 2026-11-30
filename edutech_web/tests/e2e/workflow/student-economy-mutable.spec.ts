@@ -56,7 +56,7 @@ test.describe("Student mutable economy actions", () => {
       ).toBeVisible();
       await expect(page.getByText(/order progress/i).first()).toBeVisible();
       await expect(
-        page.getByText(/check whether a request is created, processed, or fully credited/i).first(),
+        page.getByText(/check whether a request is created, processed, or fully credited into your wallet/i).first(),
       ).toBeVisible();
       await expectAnyVisible(page, [
         /request created/i,
@@ -76,7 +76,7 @@ test.describe("Student mutable economy actions", () => {
       ).toBeVisible();
       expect(await readMetricCardNumber(page, /available stars/i)).toBe(walletBefore);
       await expect(
-        page.getByText(/some requests may take time before the stars appear in your wallet/i).first(),
+        page.getByText(/some requests may take time before the stars appear/i).first(),
       ).toBeVisible();
     } else {
       await expect(
@@ -100,7 +100,7 @@ test.describe("Student mutable economy actions", () => {
       ).toBeVisible();
       await expect(page.getByText(/subscription orders/i).first()).toBeVisible();
       await expect(
-        page.getByText(/whether your chosen plan is requested, processed, or fully linked to wallet credit activity/i).first(),
+        page.getByText(/whether your chosen plan is (?:still )?requested, (?:already )?processed, or (?:fully )?linked to wallet credit activity/i).first(),
       ).toBeVisible();
       await expectAnyVisible(page, [
         /pending credit/i,
@@ -173,16 +173,16 @@ test.describe("Student mutable economy actions", () => {
 
     await loginAsRole(page, "admin");
     await expectAdminWorkspace(page);
-    await page.goto("/admin/economy?tab=support-ops&focus=student-support");
+    await page.goto("/admin/economy?tab=support-ops");
     await expect(page.getByRole("heading", { name: /economy/i }).first()).toBeVisible();
 
     const supportCard = supportActionsCard(page);
     await expect(supportCard).toBeVisible();
 
-    const studentSelect = supportCard.getByLabel(/^student$/i);
+    const studentSelect = supportCard.getByRole("combobox", { name: /^student$/i });
     await expect(studentSelect).toBeVisible();
     await studentSelect.selectOption(studentId);
-    await supportCard.getByLabel(/^support view$/i).selectOption("orders");
+    await supportCard.getByRole("combobox", { name: /^support view$/i }).selectOption("orders");
 
     const operatorQueuePanel = page.locator(".dashboardPanel").filter({
       has: page.getByRole("heading", { name: /pending order requests for the selected student/i }),
@@ -257,11 +257,11 @@ test.describe("Student mutable economy actions", () => {
     await loginAsRole(page, "admin");
     await expectAdminWorkspace(page);
 
-    await page.goto("/admin/economy?tab=support-ops&focus=student-support");
+    await page.goto("/admin/economy?tab=support-ops");
     await expect(page.getByRole("heading", { name: /economy/i }).first()).toBeVisible();
     const supportCard = supportActionsCard(page);
     await expect(supportCard).toBeVisible();
-    const studentSelect = supportCard.getByLabel(/^student$/i);
+    const studentSelect = supportCard.getByRole("combobox", { name: /^student$/i });
     await studentSelect.selectOption(studentId);
 
     const grantAmount = 6;

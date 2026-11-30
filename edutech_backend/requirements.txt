@@ -8,3 +8,5 @@ drf-spectacular==0.29.0
 gunicorn==26.2.0
 psycopg[binary]==3.3.4
 python-decouple==3.8
+redis==6.4.0
+whitenoise==6.11.0

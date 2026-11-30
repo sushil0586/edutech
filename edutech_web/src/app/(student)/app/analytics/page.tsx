@@ -203,7 +203,7 @@ function isAwsCertificationAnalyticsLane(params: {
         (looksLikeAwsCertificationValue(getExamSubjectDisplayLabel(exam)) ||
           looksLikeAwsCertificationValue(exam.title) ||
           looksLikeAwsCertificationValue(exam.code) ||
-          looksLikeAwsCertificationValue(exam.experience_profile?.assessment_family_label)),
+          looksLikeAwsCertificationValue(exam.experience_profile?.assessment_family_label ?? "")),
     )
   ) {
     return true;

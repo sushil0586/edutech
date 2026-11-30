@@ -26,14 +26,14 @@ from apps.teachers.serializers import (
     TeacherProfileListSerializer,
     TeacherProfileSerializer,
 )
-from common.viewsets import SoftDeleteModelViewSetMixin
+from common.viewsets import InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin
 from common.throttles import BulkImportRateThrottle
 
 
 import_logger = logging.getLogger("nexora.imports")
 
 
-class TeacherProfileViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class TeacherProfileViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = TeacherProfileSerializer
     permission_classes = [IsAuthenticated, CanManageStudents]
     filterset_fields = ["institute", "is_active"]
@@ -145,7 +145,7 @@ class TeacherProfileViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         return Response(result, status=status.HTTP_201_CREATED)
 
 
-class TeacherAssignmentViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class TeacherAssignmentViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = TeacherAssignmentSerializer
     permission_classes = [IsAuthenticated, CanManageAcademics]
     filterset_fields = [

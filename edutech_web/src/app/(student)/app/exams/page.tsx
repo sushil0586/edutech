@@ -9,7 +9,6 @@ import { StudentPageHeader } from "@/components/ui/student-page-header";
 import { StudentStatePanel } from "@/components/ui/student-state-panel";
 import { StudentWorkspaceLink as Link } from "@/components/ui/student-workspace-link";
 import { StatusPill } from "@/components/ui/status-pill";
-import { resolveAssessmentExamFamilyId } from "@/lib/assessment/exam-family-metadata";
 import {
   fetchStudentAvailableExams,
   fetchStudentAttempts,
@@ -43,16 +42,6 @@ type ExamAvailabilityFilter =
 type ExamSortOption = "recommended" | "start_soon" | "duration_short" | "duration_long" | "title";
 type ExamGroupOption = "none" | "availability" | "source" | "security";
 const EXAM_PAGE_SIZE_VALUES = [6, 12, 18] as const;
-
-function detectCompetitiveLane(values: Array<string | null | undefined>) {
-  for (const value of values) {
-    const familyId = resolveAssessmentExamFamilyId(value);
-    if (familyId === "neet" || familyId === "jee") {
-      return familyId;
-    }
-  }
-  return null;
-}
 
 function parsePositiveInt(value: string | undefined, fallback: number) {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -437,29 +426,35 @@ async function loadExams(filters: {
   const state = getStudentApiState();
 
   if (!state.apiConfigured) {
-      return {
-        source: "unconfigured" as const,
-        exams: [] as StudentExamCatalog[],
-        attempts: [],
-        wallet: null,
-      };
+    return {
+      source: "unconfigured" as const,
+      exams: [] as StudentExamCatalog[],
+      catalogExams: [] as StudentExamCatalog[],
+      attempts: [],
+      wallet: null,
+    };
   }
 
   try {
     const filteredExamPromise = fetchStudentAvailableExams({
       source: filters.source,
       teacher: filters.source === "teacher" ? filters.teacher : null,
-      excludeExamType: "practice",
     });
+    const catalogExamPromise =
+      filters.source === "all" && !filters.teacher
+        ? filteredExamPromise
+        : fetchStudentAvailableExams();
 
-    const [exams, attempts, wallet] = await Promise.all([
+    const [exams, catalogExams, attempts, wallet] = await Promise.all([
       filteredExamPromise,
+      catalogExamPromise,
       fetchStudentAttempts(),
       fetchStudentWalletSummary().catch(() => null),
     ]);
     return {
       source: "live" as const,
       exams,
+      catalogExams,
       attempts,
       wallet,
     };
@@ -467,6 +462,7 @@ async function loadExams(filters: {
     return {
       source: "error" as const,
       exams: [] as StudentExamCatalog[],
+      catalogExams: [] as StudentExamCatalog[],
       attempts: [],
       wallet: null,
     };
@@ -529,7 +525,7 @@ export default async function ExamsPage({
     teacher: selectedTeacherId,
   });
   const mockExams = filterStudentExamsBySubject(
-    exams,
+    exams.filter((exam) => exam.exam_type !== "practice"),
     selectedSubject,
   );
   const availabilityFilter = resolveExamAvailabilityFilter(exam_availability);
@@ -569,28 +565,6 @@ export default async function ExamsPage({
   const featuredExamSubjectLabel = featuredExam
     ? getExamSubjectDisplayLabel(featuredExam)
     : null;
-  const competitiveLane =
-    detectCompetitiveLane([selectedSubjectLabel]) ??
-    (featuredExam
-      ? detectCompetitiveLane([
-          featuredExam.experience_profile?.assessment_family_label,
-          featuredExamSubjectLabel,
-          featuredExam.title,
-          featuredExam.code,
-        ])
-      : null);
-  const examsDescription =
-    competitiveLane === "neet"
-      ? selectedSubject === ALL_SUBJECTS_CONTEXT
-        ? "Start a NEET-ready mock, resume an unfinished one, or open details to confirm the next valid attempt."
-        : `Start or resume ${selectedSubjectLabel} NEET-style mocks and check the next valid action for each one.`
-      : competitiveLane === "jee"
-        ? selectedSubject === ALL_SUBJECTS_CONTEXT
-          ? "Start a JEE-style challenge mock, resume an unfinished one, or open details to confirm the next valid attempt."
-          : `Start or resume ${selectedSubjectLabel} JEE-style mocks and check the next valid action for each one.`
-        : selectedSubject === ALL_SUBJECTS_CONTEXT
-          ? "Start a ready mock test, resume an unfinished one, or open details to see what you can do next."
-          : `Start or resume ${selectedSubjectLabel} mock tests and check the next valid action for each one.`;
 
   return (
     <div className="studentPage studentDashboardModern studentLearnerPage studentLearnerExamsPage">
@@ -613,7 +587,9 @@ export default async function ExamsPage({
             .join(" · ") || undefined
         }
         description={
-          examsDescription
+          selectedSubject === ALL_SUBJECTS_CONTEXT
+            ? "Open mock tests, continue live attempts, and see the next valid action at a glance."
+            : `Open mock tests and continue live attempts for ${selectedSubjectLabel}.`
         }
         statusLabel={
           source === "live"

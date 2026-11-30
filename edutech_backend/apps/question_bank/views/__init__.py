@@ -93,7 +93,7 @@ from apps.economy.services import (
 from apps.reports.services import create_audit_log
 from apps.teachers.models import TeacherProfile
 from common.throttles import BulkImportRateThrottle
-from common.viewsets import SoftDeleteModelViewSetMixin
+from common.viewsets import InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin
 
 
 import_logger = logging.getLogger("nexora.import")
@@ -508,7 +508,7 @@ class QuestionContentDefectViewSet(ModelViewSet):
         return Response(self.get_serializer(defect).data, status=status.HTTP_200_OK)
 
 
-class QuestionViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class QuestionViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     BULK_IMPORT_FEATURE_CODE = "QUESTION_BANK_BULK_IMPORT"
     serializer_class = QuestionSerializer
     permission_classes = [IsAuthenticated, CanManageQuestionBank]
@@ -747,6 +747,7 @@ class QuestionViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         return Response(serializer.data)
 
     def perform_create(self, serializer):
+        self._check_write_institute(serializer)
         question = serializer.save()
         notify_question_saved(question)
         create_audit_log(
@@ -761,6 +762,7 @@ class QuestionViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         )
 
     def perform_update(self, serializer):
+        self._check_write_institute(serializer)
         question = serializer.save()
         notify_question_saved(question)
         create_audit_log(
