@@ -67,6 +67,8 @@ jobs:
         id: changed-files
         working-directory: .
         shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
 
@@ -76,9 +78,16 @@ jobs:
             echo "run_all=true" >> "$GITHUB_OUTPUT"
             touch "$changed_file_list"
           elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            git fetch origin "${{ github.base_ref }}" --depth=1
-            git diff --name-only "origin/${{ github.base_ref }}"...HEAD > "$changed_file_list"
-            echo "run_all=false" >> "$GITHUB_OUTPUT"
+            # Use the immutable base from the event, not the moving branch tip.
+            # If the base is unavailable, run the entire suite rather than
+            # silently narrowing coverage or failing before tests start.
+            if [[ "$PR_BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${PR_BASE_SHA}^{commit}" && git diff --name-only "$PR_BASE_SHA" HEAD > "$changed_file_list"; then
+              echo "run_all=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::PR base unavailable; running the full backend suite."
+              : > "$changed_file_list"
+              echo "run_all=true" >> "$GITHUB_OUTPUT"
+            fi
           else
             if [[ "${{ github.event.before }}" == "0000000000000000000000000000000000000000" ]]; then
               echo "run_all=true" >> "$GITHUB_OUTPUT"
