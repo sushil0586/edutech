@@ -553,7 +553,7 @@ export function AcademicEntitySection<TItem>({
                               <option value="">{field.placeholder ?? "Select an option"}</option>
                               {config.resource === "subjects" && field.key === "program" && stringValue(value) &&
                               !field.options?.some((option) => option.value === stringValue(value)) ? (
-                                <option value={stringValue(value)}>Previously selected archived program</option>
+                                <option value={stringValue(value)}>Previously selected program (unavailable)</option>
                               ) : null}
                               {field.options?.map((option) => (
                                 <option key={option.value} value={option.value}>
