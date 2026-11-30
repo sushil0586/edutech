@@ -13,3 +13,6 @@ PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 # Never clear a shared service while isolating test throttle state.
 CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'nl01r-isolated'}}
+
+# Uploaded test media stays inside the runner's disposable tmpfs.
+MEDIA_ROOT = '/tmp/nl01r-media'

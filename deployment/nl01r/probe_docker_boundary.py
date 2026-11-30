@@ -17,6 +17,15 @@ import tempfile
 from pathlib import Path
 from source_context import stage, fingerprint
 
+if not __debug__:
+    raise RuntimeError('Optimized Python disables mandatory safety checks')
+
+ci_labels = [arg.split('=', 1)[1] for arg in sys.argv[1:] if arg.startswith('--ci-label=')]
+if ci_labels:
+    from ci_scope import validate_ci_labels
+    validate_ci_labels(ci_labels)
+    if not all(flag in sys.argv for flag in ('--runner', '--lifecycle', '--app-migrate')):
+        raise SystemExit('CI regression labels require the complete guarded lifecycle')
 runid = secrets.token_hex(8)
 network = 'nl01r-' + runid
 outside = network + '-outside'
@@ -56,6 +65,7 @@ try:
         import os, signal
         os.kill(os.getpid(), signal.SIGINT)
     details = json.loads(call('inspect', db).stdout)[0]
+    db_container_id, db_image_id = details['Id'], details['Image']
     assert not any((details['NetworkSettings']['Ports'] or {}).values()), 'Published ports found'
     assert all(m['Type'] != 'volume' and m['Type'] != 'bind' for m in details['Mounts']), 'Persistent mount found'
     assert list(details['NetworkSettings']['Networks']) == [network], 'Unexpected network'
@@ -64,12 +74,29 @@ try:
     # Positive TCP control proves the synthetic target really listens.
     assert call('exec', canary, 'sh', '-c', 'nc -z -w 2 127.0.0.1 5432', check=False).returncode == 0
     assert call('exec', db, 'sh', '-c', 'nc -z -w 3 "$1" 5432', 'sh', canary_ip, check=False).returncode != 0, 'Unauthorized network reachable'
-    # Positive control uses Docker's default bridge, without accessing host databases.
+    # Positive control proves the host listener is reachable from Docker's
+    # bridge. On Linux Docker does not supply Desktop's special hostname.
     host_port = str(server.server_port)
-    control = call('run', '--rm', '--network', 'bridge', 'postgres:16-alpine', 'sh', '-c', 'nc -z -w 3 host.docker.internal "$1"', 'sh', host_port, check=False)
+    if sys.platform.startswith('linux'):
+        bridge_spec = json.loads(call('network', 'inspect', 'bridge').stdout)[0]
+        host_address = bridge_spec['IPAM']['Config'][0]['Gateway']
+    else:
+        host_address = 'host.docker.internal'
+    control = call('run', '--rm', '--network', 'bridge', 'postgres:16-alpine', 'sh', '-c', 'nc -z -w 3 "$1" "$2"', 'sh', host_address, host_port, check=False)
     assert control.returncode == 0, 'Host canary positive control failed'
-    internal = call('exec', db, 'sh', '-c', 'nc -z -w 3 host.docker.internal "$1"', 'sh', host_port, check=False)
+    internal = call('exec', db, 'sh', '-c', 'nc -z -w 3 "$1" "$2"', 'sh', host_address, host_port, check=False)
     assert internal.returncode != 0, 'Host canary reachable from isolated network'
+    private_spec = json.loads(call('network', 'inspect', network).stdout)[0]
+    if private_spec.get('EnableIPv6'):
+        raise RuntimeError('IPv6 private host isolation is not qualified')
+    private_gateways = [item['Gateway'] for item in private_spec['IPAM']['Config'] if item.get('Gateway')]
+    assert private_gateways, 'Private network gateway must be available for host isolation canary'
+    for gateway in private_gateways:
+        if sys.platform.startswith('linux'):
+            import socket
+            with socket.create_connection((gateway, int(host_port)), timeout=3):
+                pass  # Positive control: this host gateway really serves the canary.
+        assert call('exec', db, 'sh', '-c', 'nc -z -w 3 "$1" "$2"', 'sh', gateway, host_port, check=False).returncode != 0, 'Host reachable via private network gateway'
     # Use TCP, not the trust-authenticated local Unix socket.
     def login(database, secret):
         return call('exec', '-e', 'PGPASSWORD=' + secret, db, 'psql', '-h', '127.0.0.1', '-U', 'probe_owner', '-d', database, '-At', '-c', 'select current_database(), current_user', check=False)
@@ -127,11 +154,17 @@ try:
             created.remove(('container', runner_name))
             return result
         env = {'NL01R_RUN_ID': runid, 'NL01R_DB_PASSWORD': runner_password, 'NL01R_MARKER': marker}
-        bridge_ip = call('run', '--rm', '--network', 'bridge', '--entrypoint', 'python', image, '-c', 'import socket; print(socket.gethostbyname("host.docker.internal"))').stdout.strip()
-        net_env = {'CANARY_EXPECTED_DB_IP': db_ip, 'CANARY_UNAUTHORIZED_IP': canary_ip, 'CANARY_HOST_PORT': host_port, 'CANARY_HOST_IP': bridge_ip}
+        bridge_ip = (host_address if sys.platform.startswith('linux') else call('run', '--rm', '--network', 'bridge', '--entrypoint', 'python', image, '-c', 'import socket; print(socket.gethostbyname("host.docker.internal"))').stdout.strip())
+        net_env = {'CANARY_EXPECTED_DB_IP': db_ip, 'CANARY_UNAUTHORIZED_IP': canary_ip, 'CANARY_HOST_PORT': host_port, 'CANARY_HOST_IP': bridge_ip, 'CANARY_PRIVATE_GATEWAYS': ','.join(private_gateways)}
         net_result = runner({**env, **net_env}, 'qualify')
         assert net_result.returncode == 0, 'Runner network probe failed: ' + net_result.stderr[-500:]
         print('PASS: inspected runner image, isolated network, no host mounts, unprivileged execution, and runner-origin DNS/network canaries')
+        good = runner(env)
+        assert good.returncode == 0, 'Live runner identity attestation failed: ' + good.stderr[-500:]
+        for changes in ({'NL01R_MARKER':'0'*64}, {'NL01R_DB_PASSWORD':'0'*48}, {'NL01R_RUN_ID':'0'*16}, {'PGHOST':'::1'}, {'NL01R_DB_HOST':'127.0.0.1'}, {'DATABASE_URL':'postgresql://127.0.0.1/postgres'}):
+            assert runner({**env, **changes}).returncode != 0, 'Runner accepted invalid identity or override'
+        assert runner(env, 'test').returncode != 0, 'Runner test safety stop failed'
+        print('PASS: live runner attestation, bad identity/credentials/marker and configuration overrides rejected; tests remain blocked')
         if '--lifecycle' in sys.argv:
             failed_migration = runner(env, 'migration-fail')
             assert failed_migration.returncode != 0 and 'nl01r_intentionally_missing_table' in failed_migration.stderr, 'Injected migration did not fail as expected'
@@ -178,18 +211,47 @@ try:
                 print(app_lifecycle.stderr[-3000:])
                 assert app_lifecycle.returncode == 0, 'Guarded application-settings synthetic test lifecycle failed'
                 print('PASS: application-settings synthetic test lifecycle completed')
-                if '--app-regressions' in sys.argv:
-                    application = runner(env, 'app-regressions')
-                    print(application.stdout[-10000:])
-                    print(application.stderr[-10000:])
+                if '--app-regressions' in sys.argv or ci_labels:
+                    # TransactionTestCase canaries flush data migrations. Recreate
+                    # only this invocation's attested disposable public schema.
+                    spec = json.loads(call('container', 'inspect', db).stdout)[0]
+                    if (spec['Id'] != db_container_id or spec['Image'] != db_image_id
+                        or spec['Name'].lstrip('/') != db
+                        or spec['Config']['Labels'].get('nl01r.owner') != runid
+                        or list(spec['NetworkSettings']['Networks']) != [network]
+                        or spec['Mounts'] or spec['HostConfig'].get('Binds')
+                        or '/var/lib/postgresql/data' not in (spec['HostConfig'].get('Tmpfs') or {})
+                        or any((spec['NetworkSettings']['Ports'] or {}).values())):
+                        raise RuntimeError('Disposable database container identity or storage mismatch')
+                    reset_sql = ("DO $$ BEGIN IF current_database() <> '" + name
+                        + "' OR current_user <> 'probe_owner' OR (SELECT count(*) FROM nl01r_guard.identity WHERE marker = '" + marker
+                        + "') <> 1 OR (SELECT count(*) FROM nl01r_guard.identity) <> 1 THEN RAISE EXCEPTION 'Disposable identity mismatch'; END IF; END $$; "
+                        + "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION probe_owner; "
+                        + "GRANT ALL ON SCHEMA public TO nl01r_app;")
+                    bad_marker = ('1' if marker[0] != '1' else '2') + marker[1:]
+                    bad_sql = reset_sql.replace(marker, bad_marker)
+                    reset_args = ('exec', '-e', 'PGPASSWORD=' + password, db_container_id, 'psql', '-h', '127.0.0.1', '-U', 'probe_owner', '-d', name, '-At', '-v', 'ON_ERROR_STOP=1', '-c')
+                    rejected = call(*reset_args, bad_sql, check=False)
+                    intact = call(*reset_args, "SELECT to_regclass('public.django_migrations') IS NOT NULL", check=False)
+                    if rejected.returncode == 0 or intact.returncode != 0 or intact.stdout.strip() != 't':
+                        raise RuntimeError('Invalid reset identity was not rejected with schema intact')
+                    reset = call(*reset_args, reset_sql, check=False)
+                    if reset.returncode != 0:
+                        raise RuntimeError('Attested disposable schema reset failed')
+                    fresh_migration = runner(env, 'app-migrate')
+                    if fresh_migration.returncode != 0:
+                        raise RuntimeError('Fresh disposable application migration failed')
+                    seed_check = call('exec', '-e', 'PGPASSWORD=' + password, db_container_id, 'psql', '-h', '127.0.0.1', '-U', 'probe_owner', '-d', name, '-At', '-c', "SELECT EXISTS(SELECT 1 FROM public.academics_assessmentfamily), EXISTS(SELECT 1 FROM public.institutes_instituteonboardingprofile), EXISTS(SELECT 1 FROM public.academics_optioncatalogentry), EXISTS(SELECT 1 FROM public.django_migrations WHERE app='academics')", check=False)
+                    if seed_check.returncode != 0 or seed_check.stdout.strip() != 't|t|t|t':
+                        raise RuntimeError('Recreated database is missing migrated reference data')
+                    print('PASS: rejected bad reset identity; disposable schema recreated and reference data migrated')
+                    command = 'ci-regressions' if ci_labels else 'app-regressions'
+                    application_env = {**env, 'CI_TEST_LABELS': ','.join(ci_labels)} if ci_labels else env
+                    application = runner(application_env, command)
+                    print(application.stdout)
+                    print(application.stderr)
                     assert application.returncode == 0, 'Application regressions failed'
-                    print('PASS: fixed application regression label set')
-        good = runner(env)
-        assert good.returncode == 0, 'Live runner identity attestation failed: ' + good.stderr[-500:]
-        for changes in ({'NL01R_MARKER':'0'*64}, {'NL01R_DB_PASSWORD':'0'*48}, {'NL01R_RUN_ID':'0'*16}, {'PGHOST':'::1'}, {'NL01R_DB_HOST':'127.0.0.1'}, {'DATABASE_URL':'postgresql://127.0.0.1/postgres'}):
-            assert runner({**env, **changes}).returncode != 0, 'Runner accepted invalid identity or override'
-        assert runner(env, 'test').returncode != 0, 'Runner test safety stop failed'
-        print('PASS: live runner attestation, bad identity/credentials/marker and configuration overrides rejected; tests remain blocked')
+                    print('PASS: guarded application regression label set')
     print('PASS: restricted role identity, privileges and administrative database denial')
     print('PASS: internal network, no published ports or persistent mounts')
     print('PASS: owned database identity and authentication; wrong credentials and name rejected')

@@ -20,7 +20,9 @@ def network_probe():
     # The launcher passes the numeric address obtained by the bridge control.
     import ipaddress
     host_ip = str(ipaddress.ip_address(os.environ['CANARY_HOST_IP']))
-    for host, port in ((os.environ['CANARY_UNAUTHORIZED_IP'], 5432), (host_ip, int(os.environ['CANARY_HOST_PORT'])), ('127.0.0.1', 5432), ('::1', 5432)):
+    targets = [(os.environ['CANARY_UNAUTHORIZED_IP'], 5432), (host_ip, int(os.environ['CANARY_HOST_PORT'])), ('127.0.0.1', 5432), ('::1', 5432)]
+    targets.extend((str(ipaddress.ip_address(gateway)), int(os.environ['CANARY_HOST_PORT'])) for gateway in os.environ['CANARY_PRIVATE_GATEWAYS'].split(',') if gateway)
+    for host, port in targets:
         try:
             with socket.create_connection((host, port), timeout=2):
                 raise SystemExit('Unexpected synthetic listener reachable')
@@ -33,7 +35,7 @@ if sys.argv[1:] == ['qualify']:
     import psycopg
     attest(os.environ, psycopg.connect)
     print('Same runner database identity attested; test execution remains disabled')
-elif sys.argv[1:] == ['app-regressions']:
+elif sys.argv[1:] in (['app-regressions'], ['ci-regressions']):
     # Fixed reviewed labels only, using a dedicated isolated settings module.
     os.environ['DJANGO_SETTINGS_MODULE'] = 'application_candidate_settings'
     from connection_guard import register_guard
@@ -41,8 +43,10 @@ elif sys.argv[1:] == ['app-regressions']:
     import django
     django.setup()
     from application_candidate_runner import PENDING_APPLICATION_LABELS
+    from ci_scope import validate_ci_labels
     from django.core.management import call_command
-    failures = call_command('test', *PENDING_APPLICATION_LABELS, verbosity=1, interactive=False)
+    labels = PENDING_APPLICATION_LABELS if sys.argv[1] == 'app-regressions' else validate_ci_labels(os.environ.get('CI_TEST_LABELS', '').split(','))
+    failures = call_command('test', *labels, verbosity=1, interactive=False)
     if failures:
         raise SystemExit(1)
 elif sys.argv[1:] == ['app-lifecycle']:
@@ -68,8 +72,10 @@ elif sys.argv[1:] == ['app-migrate']:
     if settings.TEST_RUNNER != 'common.test_safety.BlockedDatabaseTestRunner':
         raise SystemExit('Application safety stop missing')
     from django.core.management import call_command
+    call_command('check')
+    call_command('makemigrations', check=True, dry_run=True, interactive=False)
     call_command('migrate', verbosity=1, interactive=False)
-    print('Application migrations completed; application tests remain blocked')
+    print('Guarded application checks and migrations completed')
 elif sys.argv[1:] == ['marker-retry']:
 
     # Deliberately invalid marker is fixed before guard installation: the

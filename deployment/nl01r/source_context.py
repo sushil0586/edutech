@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
-NAMES = ('runner.Dockerfile', 'config_guard.py', 'isolated_settings.py', 'attestation.py', 'runner.py', 'connection_guard.py', 'lifecycle_settings.py', 'lifecycle_runner.py', 'lifecycle_tests.py', 'interrupt_tests.py', 'application_candidate_settings.py', 'application_candidate_runner.py', 'failed_setup_settings.py')
+NAMES = ('ci_scope.py', 'runner.Dockerfile', 'config_guard.py', 'isolated_settings.py', 'attestation.py', 'runner.py', 'connection_guard.py', 'lifecycle_settings.py', 'lifecycle_runner.py', 'lifecycle_tests.py', 'interrupt_tests.py', 'application_candidate_settings.py', 'application_candidate_runner.py', 'failed_setup_settings.py')
 
 def stage(target):
     def ignore(_dir, names):
