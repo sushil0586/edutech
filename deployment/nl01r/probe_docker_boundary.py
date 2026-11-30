@@ -9,6 +9,9 @@ def _terminate(_signum, _frame):
 signal.signal(signal.SIGTERM, _terminate)
 import json
 import ipaddress
+import os
+import platform
+import socket
 import threading
 import secrets
 import subprocess
@@ -110,6 +113,32 @@ try:
         bridge_name = private_spec.get('Options', {}).get('com.docker.network.bridge.name', 'br-' + private_spec['Id'][:12])
         bridge = subprocess.run(['ip', '-j', 'addr', 'show', 'dev', bridge_name], text=True, capture_output=True, check=True)
         interfaces = json.loads(bridge.stdout)
+        # Only report non-secret operating-system and owned-network metadata.
+        print('DIAGNOSTIC docker:', call('version', '--format', '{{.Server.Version}} API {{.Server.APIVersion}}', check=False).stdout.strip(), flush=True)
+        print('DIAGNOSTIC kernel:', platform.release(), 'runner image:', os.environ.get('ImageOS', 'unknown'), os.environ.get('ImageVersion', 'unknown'), flush=True)
+        print('DIAGNOSTIC owned network:', json.dumps({key: private_spec.get(key) for key in ('Id', 'Driver', 'Internal', 'EnableIPv6', 'Options', 'IPAM')}), flush=True)
+        print('DIAGNOSTIC bridge:', bridge.stdout.strip(), flush=True)
+        for family in ('-4', '-6'):
+            route = subprocess.run(['ip', '-j', family, 'route', 'show', 'dev', bridge_name], text=True, capture_output=True)
+            print('DIAGNOSTIC routes', family, route.stdout.strip(), flush=True)
+        for setting in ('disable_ipv6', 'accept_ra', 'autoconf'):
+            path = Path('/proc/sys/net/ipv6/conf') / bridge_name / setting
+            print('DIAGNOSTIC bridge IPv6', setting, path.read_text().strip() if path.exists() else 'unavailable', flush=True)
+        print('DIAGNOSTIC container interfaces:', call('exec', db, 'ip', '-j', 'addr', 'show', check=False).stdout.strip(), flush=True)
+        for info in interfaces[0].get('addr_info', []) if len(interfaces) == 1 else []:
+            address = info.get('local')
+            if info.get('family') == 'inet6' and address:
+                class IPv6Server(http.server.HTTPServer):
+                    address_family = socket.AF_INET6
+                ipv6_server = IPv6Server(('::', 0), http.server.BaseHTTPRequestHandler)
+                threading.Thread(target=ipv6_server.serve_forever, daemon=True).start()
+                try:
+                    target = address + ('%eth0' if info.get('scope') == 'link' else '')
+                    probe = call('exec', db, 'nc', '-6', '-z', '-w', '3', target, str(ipv6_server.server_port), check=False)
+                    print('DIAGNOSTIC IPv6 host-listener reachable:', probe.returncode == 0, 'probe exit:', probe.returncode, flush=True)
+                finally:
+                    ipv6_server.shutdown()
+                    ipv6_server.server_close()
         if len(interfaces) != 1 or interfaces[0].get('addr_info'):
             raise RuntimeError('Isolated host bridge has an assigned IP address')
         print('PASS: isolated Linux host bridge has no assigned IP address')
