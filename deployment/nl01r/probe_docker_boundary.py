@@ -8,6 +8,7 @@ def _terminate(_signum, _frame):
 
 signal.signal(signal.SIGTERM, _terminate)
 import json
+import ipaddress
 import threading
 import secrets
 import subprocess
@@ -58,7 +59,10 @@ def start(container, net, user, dbname, secret):
 try:
     for net in (network, outside):
         created.append(('network', net))
-        call('network', 'create', '--internal', '--label', 'nl01r.owner=' + runid, net)
+        args = ['network', 'create', '--internal', '--label', 'nl01r.owner=' + runid]
+        if net == network:
+            args += ['--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated']
+        call(*args, net)
     start(db, network, 'probe_owner', name, password)
     start(canary, outside, 'canary_owner', 'canary', canary_password)
     if '--interrupt-launcher' in sys.argv:
@@ -87,15 +91,39 @@ try:
     internal = call('exec', db, 'sh', '-c', 'nc -z -w 3 "$1" "$2"', 'sh', host_address, host_port, check=False)
     assert internal.returncode != 0, 'Host canary reachable from isolated network'
     private_spec = json.loads(call('network', 'inspect', network).stdout)[0]
+    if private_spec.get('Options', {}).get('com.docker.network.bridge.gateway_mode_ipv4') != 'isolated':
+        raise RuntimeError('Private network gateway isolation is not enabled')
     if private_spec.get('EnableIPv6'):
         raise RuntimeError('IPv6 private host isolation is not qualified')
-    private_gateways = [item['Gateway'] for item in private_spec['IPAM']['Config'] if item.get('Gateway')]
-    assert private_gateways, 'Private network gateway must be available for host isolation canary'
+    if private_spec.get('Driver') != 'bridge' or not private_spec.get('Internal'):
+        raise RuntimeError('Private network is not an internal bridge')
+    subnets = [ipaddress.ip_network(item['Subnet']) for item in private_spec['IPAM']['Config'] if item.get('Subnet')]
+    if len(subnets) != 1 or subnets[0].version != 4:
+        raise RuntimeError('Expected one IPv4 private subnet')
+    configured_gateways = [ipaddress.ip_address(item['Gateway']) for item in private_spec['IPAM']['Config'] if item.get('Gateway')]
+    if len(configured_gateways) > 1 or any(gateway not in subnets[0] for gateway in configured_gateways):
+        raise RuntimeError('Unexpected private network gateway')
+    # Isolated mode may omit a gateway; probe the conventional first address
+    # as well as verifying the actual Linux bridge has no addresses.
+    private_gateways = [str(gateway) for gateway in configured_gateways] or [str(subnets[0].network_address + 1)]
+    if sys.platform.startswith('linux'):
+        bridge_name = private_spec.get('Options', {}).get('com.docker.network.bridge.name', 'br-' + private_spec['Id'][:12])
+        bridge = subprocess.run(['ip', '-j', 'addr', 'show', 'dev', bridge_name], text=True, capture_output=True, check=True)
+        interfaces = json.loads(bridge.stdout)
+        if len(interfaces) != 1 or interfaces[0].get('addr_info'):
+            raise RuntimeError('Isolated host bridge has an assigned IP address')
+        print('PASS: isolated Linux host bridge has no assigned IP address')
+    if sys.platform.startswith('linux'):
+        # Demonstrate that a normal internal gateway can reach the host, then
+        # require the isolated-mode gateway to fail the same synthetic probe.
+        outside_spec = json.loads(call('network', 'inspect', outside).stdout)[0]
+        outside_gateways = [item['Gateway'] for item in outside_spec['IPAM']['Config'] if item.get('Gateway')]
+        if len(outside_gateways) != 1:
+            raise RuntimeError('Expected one positive-control gateway')
+        positive = call('exec', canary, 'sh', '-c', 'nc -z -w 3 "$1" "$2"', 'sh', outside_gateways[0], host_port, check=False)
+        if positive.returncode != 0:
+            raise RuntimeError('Internal gateway host positive control failed')
     for gateway in private_gateways:
-        if sys.platform.startswith('linux'):
-            import socket
-            with socket.create_connection((gateway, int(host_port)), timeout=3):
-                pass  # Positive control: this host gateway really serves the canary.
         assert call('exec', db, 'sh', '-c', 'nc -z -w 3 "$1" "$2"', 'sh', gateway, host_port, check=False).returncode != 0, 'Host reachable via private network gateway'
     # Use TCP, not the trust-authenticated local Unix socket.
     def login(database, secret):
