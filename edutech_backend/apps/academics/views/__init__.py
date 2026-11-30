@@ -53,7 +53,7 @@ from apps.institutes.services import (
     resume_institute_onboarding_run,
     start_institute_onboarding_run,
 )
-from common.viewsets import SoftDeleteModelViewSetMixin
+from common.viewsets import InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin
 
 
 class AcademicPresetListView(APIView):
@@ -246,7 +246,7 @@ class AcademicPresetApplyView(APIView):
         return Response(result, status=201)
 
 
-class AcademicYearViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class AcademicYearViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = AcademicYearSerializer
     permission_classes = [IsAuthenticated, CanManageAcademics]
     filterset_fields = ["institute", "is_current", "is_active"]
@@ -316,7 +316,7 @@ class AssessmentFamilyViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         return queryset
 
 
-class ProgramViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class ProgramViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = ProgramSerializer
     permission_classes = [IsAuthenticated, CanManageAcademics]
     filterset_fields = ["institute", "assessment_family", "category", "is_active"]
@@ -361,7 +361,7 @@ class ProgramViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         return scope_teacher_academic_queryset(queryset, self.request.user)
 
 
-class CohortViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class CohortViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = CohortSerializer
     permission_classes = [IsAuthenticated, CanManageAcademics]
     filterset_fields = ["institute", "program", "academic_year", "is_active"]
@@ -395,7 +395,7 @@ class CohortViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         return scope_teacher_academic_queryset(queryset, self.request.user)
 
 
-class SubjectViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class SubjectViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = SubjectSerializer
     permission_classes = [IsAuthenticated, CanManageAcademics]
     filterset_fields = ["institute", "program", "is_active"]
@@ -452,7 +452,7 @@ class SubjectViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
         return scope_teacher_academic_queryset(queryset, self.request.user)
 
 
-class TopicViewSet(SoftDeleteModelViewSetMixin, ModelViewSet):
+class TopicViewSet(InstituteWriteScopeMixin, SoftDeleteModelViewSetMixin, ModelViewSet):
     serializer_class = TopicSerializer
     permission_classes = [IsAuthenticated, CanManageAcademics]
     filterset_fields = ["institute", "subject", "parent_topic", "difficulty_level", "is_active"]
