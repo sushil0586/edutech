@@ -62,8 +62,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: edutech_backend/requirements.txt
 
       - name: Resolve changed files
         id: changed-files
