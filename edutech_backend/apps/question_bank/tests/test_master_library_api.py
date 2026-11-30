@@ -244,7 +244,8 @@ class MasterQuestionLibraryApiTests(APITestCase):
         self.assertTrue(all(item["has_access"] is False for item in response.data["results"]))
         self.assertTrue(all(item["has_entitlement"] is False for item in response.data["results"]))
         self.assertTrue(all(item["access_availability"] == "subscription_required" for item in response.data["results"]))
-        self.assertTrue(all(item["matching_packages"] == [] for item in math_rows))
+        # Matching catalog offerings remain visible, but do not confer access.
+        self.assertTrue(all([p["code"] for p in item["matching_packages"]] == [self.package.code] for item in math_rows))
         self.assertTrue(all(item["matching_packages"] == [] for item in science_rows))
 
     def test_teacher_master_library_list_shows_matching_package_after_grant(self):

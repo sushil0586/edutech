@@ -167,6 +167,7 @@ class SeedEconomyDefaultsCommandTestCase(TestCase):
         )
         self.assertEqual(composite_unlock.rule_type, "composite")
         self.assertEqual(composite_unlock.metadata["logic"], "all")
+        self.assertEqual(composite_unlock.metadata["conditions"][0]["required_score_percentage"], "80.00")
 
         self.assertIn("Template mode: baseline + future templates", stdout.getvalue())
 
