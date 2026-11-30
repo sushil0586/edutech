@@ -88,16 +88,13 @@ parse_args() {
 }
 
 run_backend_bundle() {
-  local backend_python
-  backend_python="$(resolve_backend_python)"
-  ensure_backend_django "$backend_python"
-
-  echo "==> Running backend immediate-release regression bundle"
+  echo "==> Running backend immediate-release regression bundle in guarded PostgreSQL"
   (
-    cd "$BACKEND_DIR"
-    "$backend_python" manage.py test \
-      apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_submit_attempt_generates_immediate_result_records \
-      apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_immediate_result_mode_publishes_each_retry_and_recalculates_ranks
+    cd "$ROOT_DIR"
+    python3 deployment/nl01r/build_runner.py
+    python3 -u deployment/nl01r/probe_docker_boundary.py --runner --lifecycle --app-migrate \
+      --ci-label=apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_submit_attempt_generates_immediate_result_records \
+      --ci-label=apps.attempts.tests.test_attempt_workspace_api.AttemptWorkspaceApiTestCase.test_immediate_result_mode_publishes_each_retry_and_recalculates_ranks
   )
 }
 

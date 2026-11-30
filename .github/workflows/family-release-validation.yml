@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "edutech_backend/**"
+      - "deployment/nl01r/**"
       - "edutech_web/**"
       - "scripts/family_release_validation_bundle.sh"
       - ".github/workflows/family-release-validation.yml"
@@ -14,6 +15,7 @@ on:
       - master
     paths:
       - "edutech_backend/**"
+      - "deployment/nl01r/**"
       - "edutech_web/**"
       - "scripts/family_release_validation_bundle.sh"
       - ".github/workflows/family-release-validation.yml"

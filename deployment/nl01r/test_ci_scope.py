@@ -20,3 +20,9 @@ class TestCIScope(unittest.TestCase):
                        ['apps.accounts.tests.test_auth_access']):
             with self.subTest(labels=labels), self.assertRaises(RuntimeError):
                 validate_ci_labels(labels)
+
+    def test_family_labels_are_exactly_allowlisted(self):
+        from ci_scope import FAMILY_TEST_LABELS
+        self.assertEqual(validate_ci_labels(FAMILY_TEST_LABELS), list(FAMILY_TEST_LABELS))
+        with self.assertRaises(RuntimeError):
+            validate_ci_labels([FAMILY_TEST_LABELS[0] + '_unexpected'])

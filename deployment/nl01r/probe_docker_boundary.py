@@ -66,6 +66,25 @@ try:
         if net == network:
             args += ['--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated']
         call(*args, net)
+        if net == network and sys.platform.startswith('linux'):
+            created_spec = json.loads(call('network', 'inspect', network).stdout)[0]
+            if (created_spec.get('Labels', {}).get('nl01r.owner') != runid
+                    or not created_spec.get('Internal')
+                    or created_spec.get('Driver') != 'bridge'
+                    or created_spec.get('Options', {}).get('com.docker.network.bridge.gateway_mode_ipv4') != 'isolated'):
+                raise RuntimeError('Refusing to configure an unowned or unexpected bridge')
+            owned_bridge = created_spec.get('Options', {}).get('com.docker.network.bridge.name', 'br-' + created_spec['Id'][:12])
+            if owned_bridge != 'br-' + created_spec['Id'][:12]:
+                raise RuntimeError('Unexpected bridge interface name')
+            if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
+                raise RuntimeError('Bridge configuration is restricted to disposable GitHub-hosted runners')
+            link = subprocess.run(['ip', '-j', '-d', 'link', 'show', 'dev', owned_bridge], text=True, capture_output=True, check=True)
+            link_details = json.loads(link.stdout)
+            if len(link_details) != 1 or link_details[0].get('linkinfo', {}).get('info_kind') != 'bridge':
+                raise RuntimeError('Owned network interface is not a bridge')
+            subprocess.run(['sudo', '-n', 'sysctl', '-w', 'net.ipv6.conf.' + owned_bridge + '.disable_ipv6=1'], text=True, capture_output=True, check=True)
+            if (Path('/proc/sys/net/ipv6/conf') / owned_bridge / 'disable_ipv6').read_text().strip() != '1':
+                raise RuntimeError('Owned bridge IPv6 disablement not effective')
     start(db, network, 'probe_owner', name, password)
     start(canary, outside, 'canary_owner', 'canary', canary_password)
     if '--interrupt-launcher' in sys.argv:
