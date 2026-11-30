@@ -99,6 +99,10 @@ run_backend_bundle() {
 }
 
 run_playwright_bundle() {
+  if [[ -z "${PLAYWRIGHT_BASE_URL:-}" ]]; then
+    echo "BLOCKED: PLAYWRIGHT_BASE_URL is required for browser validation." >&2
+    return 1
+  fi
   if [[ -z "${PLAYWRIGHT_AWS_STUDENT_USERNAME:-}" || -z "${PLAYWRIGHT_AWS_STUDENT_PASSWORD:-}" ]]; then
     echo "A designated AWS-family QA student credential is required for browser validation." >&2
     return 1

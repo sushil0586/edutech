@@ -35,12 +35,7 @@ jobs:
         id: validation-env
         shell: bash
         run: |
-          if [ -z "${{ secrets.PLAYWRIGHT_BASE_URL }}" ]; then
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping family release validation because PLAYWRIGHT_BASE_URL is not configured."
-          else
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
         if: steps.validation-env.outputs.should_run == 'true'
@@ -75,6 +70,15 @@ jobs:
         working-directory: edutech_web
         run: npx playwright install --with-deps chromium
 
+      - name: Run guarded backend family tests
+        run: ./scripts/family_release_validation_bundle.sh --backend-only
+
+      - name: Require controlled staging admission
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "::error::BLOCKED: family browser validation requires controlled staging admission and designated QA credentials. Run by workflow_dispatch after admission."
+          exit 1
+
       - name: Run cross-role family validation bundle
         if: steps.validation-env.outputs.should_run == 'true'
         env:
@@ -95,7 +99,7 @@ jobs:
           PLAYWRIGHT_COMPETITIVE_STUDENT_PASSWORD: ${{ secrets.PLAYWRIGHT_COMPETITIVE_STUDENT_PASSWORD || secrets.PLAYWRIGHT_STUDENT_PASSWORD }}
           PLAYWRIGHT_CERTIFICATION_STUDENT_USERNAME: ${{ secrets.PLAYWRIGHT_CERTIFICATION_STUDENT_USERNAME || secrets.PLAYWRIGHT_STUDENT_USERNAME }}
           PLAYWRIGHT_CERTIFICATION_STUDENT_PASSWORD: ${{ secrets.PLAYWRIGHT_CERTIFICATION_STUDENT_PASSWORD || secrets.PLAYWRIGHT_STUDENT_PASSWORD }}
-        run: ./scripts/family_release_validation_bundle.sh
+        run: ./scripts/family_release_validation_bundle.sh --playwright-only
 
       - name: Upload family validation artifacts
         if: always() && steps.validation-env.outputs.should_run == 'true'

@@ -40,6 +40,7 @@ canary_password = secrets.token_urlsafe(24)
 role_password = secrets.token_hex(24)
 name = 'nl01r_' + runid
 created = []
+ipv6_server = None
 server = http.server.HTTPServer(('0.0.0.0', 0), http.server.BaseHTTPRequestHandler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -232,8 +233,50 @@ try:
         env = {'NL01R_RUN_ID': runid, 'NL01R_DB_PASSWORD': runner_password, 'NL01R_MARKER': marker}
         bridge_ip = (host_address if sys.platform.startswith('linux') else call('run', '--rm', '--network', 'bridge', '--entrypoint', 'python', image, '-c', 'import socket; print(socket.gethostbyname("host.docker.internal"))').stdout.strip())
         net_env = {'CANARY_EXPECTED_DB_IP': db_ip, 'CANARY_UNAUTHORIZED_IP': canary_ip, 'CANARY_HOST_PORT': host_port, 'CANARY_HOST_IP': bridge_ip, 'CANARY_PRIVATE_GATEWAYS': ','.join(private_gateways)}
+        if sys.platform.startswith('linux'):
+            # Separate non-isolated bridge and host listener: the positive
+            # control and guarded runner probe exactly the same endpoint.
+            control_net = network + '-ipv6-control'
+            created.append(('network', control_net))
+            call('network', 'create', '--ipv6', '--label', 'nl01r.owner=' + runid, control_net)
+            control_spec = json.loads(call('network', 'inspect', control_net).stdout)[0]
+            if control_spec.get('Labels', {}).get('nl01r.owner') != runid or not control_spec.get('EnableIPv6') or control_spec.get('Internal'):
+                raise RuntimeError('IPv6 control network identity mismatch')
+            gateways6 = [str(ipaddress.ip_address(item['Gateway'])) for item in control_spec['IPAM']['Config'] if item.get('Gateway') and ipaddress.ip_address(item['Gateway']).version == 6]
+            if len(gateways6) != 1:
+                raise RuntimeError('Expected one IPv6 control gateway')
+            class IPv6Server(http.server.HTTPServer):
+                address_family = socket.AF_INET6
+            ipv6_server = IPv6Server((gateways6[0], 0), http.server.BaseHTTPRequestHandler)
+            threading.Thread(target=ipv6_server.serve_forever, daemon=True).start()
+            port6 = str(ipv6_server.server_port)
+            control_name = network + '-ipv6-control-client'
+            created.append(('container', control_name))
+            call('create', '--name', control_name, '--label', 'nl01r.owner=' + runid, '--network', control_net,
+                 '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
+                 '--entrypoint', 'python', image_id, '-c',
+                 'import socket,sys; s=socket.create_connection((sys.argv[1],int(sys.argv[2])),timeout=3); s.close()', gateways6[0], port6)
+            control_details = json.loads(call('inspect', control_name).stdout)[0]
+            control_host = control_details['HostConfig']
+            if (control_details['Image'] != image_id or control_details['Config']['User'] != '10001:10001'
+                    or control_details['Config']['Labels'].get('nl01r.owner') != runid
+                    or list(control_details['NetworkSettings']['Networks']) != [control_net]
+                    or control_details['Mounts'] or control_host.get('Binds') or control_host.get('Privileged')
+                    or not control_host.get('ReadonlyRootfs') or 'ALL' not in control_host.get('CapDrop', [])
+                    or 'no-new-privileges' not in control_host.get('SecurityOpt', [])
+                    or any((control_details['NetworkSettings']['Ports'] or {}).values())):
+                raise RuntimeError('IPv6 control client identity or hardening mismatch')
+            def control6():
+                result = call('start', '-a', control_name, check=False)
+                if result.returncode != 0:
+                    raise RuntimeError('IPv6 host-listener positive control failed')
+            control6()
+            net_env.update({'CANARY_HOST_IPV6': gateways6[0], 'CANARY_HOST_IPV6_PORT': port6})
         net_result = runner({**env, **net_env}, 'qualify')
         assert net_result.returncode == 0, 'Runner network probe failed: ' + net_result.stderr[-500:]
+        if sys.platform.startswith('linux'):
+            control6()
+            print('PASS: same IPv6 host listener reachable from control before and after guarded runner rejection')
         print('PASS: inspected runner image, isolated network, no host mounts, unprivileged execution, and runner-origin DNS/network canaries')
         good = runner(env)
         assert good.returncode == 0, 'Live runner identity attestation failed: ' + good.stderr[-500:]
@@ -334,6 +377,9 @@ try:
     print('PASS: external synthetic PostgreSQL listener and host canary unreachable; positive controls passed')
     print('LIMITATION: application test lifecycle and attestation-to-connection TOCTOU remain unqualified')
 finally:
+    if ipv6_server is not None:
+        ipv6_server.shutdown()
+        ipv6_server.server_close()
     server.shutdown()
     server.server_close()
     cleanup_failed = []

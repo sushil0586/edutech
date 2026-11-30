@@ -22,6 +22,11 @@ def network_probe():
     host_ip = str(ipaddress.ip_address(os.environ['CANARY_HOST_IP']))
     targets = [(os.environ['CANARY_UNAUTHORIZED_IP'], 5432), (host_ip, int(os.environ['CANARY_HOST_PORT'])), ('127.0.0.1', 5432), ('::1', 5432)]
     targets.extend((str(ipaddress.ip_address(gateway)), int(os.environ['CANARY_HOST_PORT'])) for gateway in os.environ['CANARY_PRIVATE_GATEWAYS'].split(',') if gateway)
+    if 'CANARY_HOST_IPV6' in os.environ:
+        ipv6 = ipaddress.ip_address(os.environ['CANARY_HOST_IPV6'])
+        if ipv6.version != 6:
+            raise SystemExit('Host IPv6 canary is not IPv6')
+        targets.append((str(ipv6), int(os.environ['CANARY_HOST_IPV6_PORT'])))
     for host, port in targets:
         try:
             with socket.create_connection((host, port), timeout=2):
