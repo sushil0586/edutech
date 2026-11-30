@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Disposable Docker network probe. Never touches host databases or volumes."""
+import http.server
+import signal
+
+def _terminate(_signum, _frame):
+    raise KeyboardInterrupt("SIGTERM requested launcher cleanup")
+
+signal.signal(signal.SIGTERM, _terminate)
+import json
+import threading
+import secrets
+import subprocess
+import sys
+import time
+import tempfile
+from pathlib import Path
+from source_context import stage, fingerprint
+
+runid = secrets.token_hex(8)
+network = 'nl01r-' + runid
+outside = network + '-outside'
+db = network + '-db'
+canary = network + '-canary'
+password = secrets.token_urlsafe(24)
+canary_password = secrets.token_urlsafe(24)
+role_password = secrets.token_hex(24)
+name = 'nl01r_' + runid
+created = []
+server = http.server.HTTPServer(('0.0.0.0', 0), http.server.BaseHTTPRequestHandler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+def call(*args, check=True):
+    return subprocess.run(['docker', *args], text=True, capture_output=True, check=check)
+
+def start(container, net, user, dbname, secret):
+    created.append(('container', container))
+    result = call('run', '-d', '--name', container, '--label', 'nl01r.owner=' + runid, '--network', net,
+        '--tmpfs', '/var/lib/postgresql/data:rw,noexec,nosuid,size=512m',
+        '--network-alias', 'db' if container == db else 'canary', '-e', 'POSTGRES_USER=' + user, '-e', 'POSTGRES_DB=' + dbname,
+        '-e', 'POSTGRES_PASSWORD=' + secret, '-e', 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256', 'postgres:16-alpine')
+    for _ in range(60):
+        logs = call('logs', container, check=False)
+        if (logs.stdout + logs.stderr).count('database system is ready to accept connections') >= 2:
+            return
+        time.sleep(1)
+    raise RuntimeError('PostgreSQL readiness timeout')
+
+try:
+    for net in (network, outside):
+        created.append(('network', net))
+        call('network', 'create', '--internal', '--label', 'nl01r.owner=' + runid, net)
+    start(db, network, 'probe_owner', name, password)
+    start(canary, outside, 'canary_owner', 'canary', canary_password)
+    if '--interrupt-launcher' in sys.argv:
+        import os, signal
+        os.kill(os.getpid(), signal.SIGINT)
+    details = json.loads(call('inspect', db).stdout)[0]
+    assert not any((details['NetworkSettings']['Ports'] or {}).values()), 'Published ports found'
+    assert all(m['Type'] != 'volume' and m['Type'] != 'bind' for m in details['Mounts']), 'Persistent mount found'
+    assert list(details['NetworkSettings']['Networks']) == [network], 'Unexpected network'
+    assert json.loads(call('network', 'inspect', network).stdout)[0]['Internal'], 'Network is not internal'
+    canary_ip = json.loads(call('inspect', canary).stdout)[0]['NetworkSettings']['Networks'][outside]['IPAddress']
+    # Positive TCP control proves the synthetic target really listens.
+    assert call('exec', canary, 'sh', '-c', 'nc -z -w 2 127.0.0.1 5432', check=False).returncode == 0
+    assert call('exec', db, 'sh', '-c', 'nc -z -w 3 "$1" 5432', 'sh', canary_ip, check=False).returncode != 0, 'Unauthorized network reachable'
+    # Positive control uses Docker's default bridge, without accessing host databases.
+    host_port = str(server.server_port)
+    control = call('run', '--rm', '--network', 'bridge', 'postgres:16-alpine', 'sh', '-c', 'nc -z -w 3 host.docker.internal "$1"', 'sh', host_port, check=False)
+    assert control.returncode == 0, 'Host canary positive control failed'
+    internal = call('exec', db, 'sh', '-c', 'nc -z -w 3 host.docker.internal "$1"', 'sh', host_port, check=False)
+    assert internal.returncode != 0, 'Host canary reachable from isolated network'
+    # Use TCP, not the trust-authenticated local Unix socket.
+    def login(database, secret):
+        return call('exec', '-e', 'PGPASSWORD=' + secret, db, 'psql', '-h', '127.0.0.1', '-U', 'probe_owner', '-d', database, '-At', '-c', 'select current_database(), current_user', check=False)
+    good = login(name, password)
+    assert good.returncode == 0 and good.stdout.strip() == name + '|probe_owner', 'Identity mismatch'
+    bad = login(name, 'incorrect_' + password)
+    assert bad.returncode != 0, 'Incorrect credential accepted'
+    assert login('wrong_' + name, password).returncode != 0, 'Incorrect database name accepted'
+    sql = ("CREATE ROLE probe_app LOGIN PASSWORD '" + role_password + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; "
+           + "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC; "
+           + "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC; "
+           + "GRANT CONNECT ON DATABASE " + name + " TO probe_app; GRANT ALL ON SCHEMA public TO probe_app;")
+    assert call('exec', '-e', 'PGPASSWORD=' + password, db, 'psql', '-h', '127.0.0.1', '-U', 'probe_owner', '-d', name, '-v', 'ON_ERROR_STOP=1', '-c', sql, check=False).returncode == 0
+    role = call('exec', '-e', 'PGPASSWORD=' + role_password, db, 'psql', '-h', '127.0.0.1', '-U', 'probe_app', '-d', name, '-At', '-c', "SELECT current_database(), current_user, rolsuper, rolcreatedb, rolcreaterole, rolreplication FROM pg_roles WHERE rolname=current_user", check=False)
+    assert role.returncode == 0 and role.stdout.strip() == name + '|probe_app|f|f|f|f', 'Restricted role mismatch'
+    assert call('exec', '-e', 'PGPASSWORD=' + role_password, db, 'psql', '-h', '127.0.0.1', '-U', 'probe_app', '-d', 'postgres', '-c', 'select 1', check=False).returncode != 0, 'Application role reached administrative database'
+    if '--runner' in sys.argv:
+        marker = secrets.token_hex(32)
+        runner_password = secrets.token_hex(24)
+        runner_sql = ("CREATE ROLE nl01r_app LOGIN PASSWORD '" + runner_password + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; "
+            + "GRANT CONNECT ON DATABASE " + name + " TO nl01r_app; "
+            + "CREATE SCHEMA nl01r_guard; CREATE TABLE nl01r_guard.identity(marker text NOT NULL); "
+            + "INSERT INTO nl01r_guard.identity VALUES ('" + marker + "'); "
+            + "GRANT ALL ON SCHEMA public TO nl01r_app; GRANT USAGE ON SCHEMA nl01r_guard TO nl01r_app; GRANT SELECT ON nl01r_guard.identity TO nl01r_app;")
+        assert call('exec', '-e', 'PGPASSWORD=' + password, db, 'psql', '-h', '127.0.0.1', '-U', 'probe_owner', '-d', name, '-v', 'ON_ERROR_STOP=1', '-c', runner_sql, check=False).returncode == 0
+        image = 'nl01r-runner-candidate:local'
+        image_spec = json.loads(call('image', 'inspect', image).stdout)[0]
+        image_id = image_spec['Id']
+        with tempfile.TemporaryDirectory(prefix='nl01r-verify-') as directory:
+            context = Path(directory)
+            stage(context)
+            source_hash = fingerprint(context)
+        assert (image_spec['Config'].get('Labels') or {}).get('nl01r.source-sha256') == source_hash, 'Candidate image source fingerprint mismatch'
+        print('PASS: exact staged-source fingerprint matches inspected image')
+        db_ip = details['NetworkSettings']['Networks'][network]['IPAddress']
+        def runner(env, command='attest'):
+            runner_name = network + '-runner-' + secrets.token_hex(4)
+            args = ['create', '--name', runner_name, '--label', 'nl01r.owner=' + runid, '--network', network, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m']
+            for key, value in env.items(): args += ['-e', key + '=' + value]
+            created.append(('container', runner_name))
+            made = call(*args, image, command)
+            ident = runner_name
+            spec = json.loads(call('inspect', ident).stdout)[0]
+            assert spec['Image'] == image_id, 'Unexpected runner image'
+            assert list(spec['NetworkSettings']['Networks']) == [network], 'Unexpected runner network'
+            host_config = spec['HostConfig']
+            assert not host_config['Privileged'] and not host_config.get('Binds') and not host_config.get('ExtraHosts'), 'Unexpected runner privileges or host mounts'
+            assert host_config['ReadonlyRootfs'] and 'ALL' in host_config['CapDrop'] and 'no-new-privileges' in host_config['SecurityOpt'], 'Runner hardening missing'
+            assert not spec['Mounts'] and not any((spec['NetworkSettings']['Ports'] or {}).values()), 'Runner mount or port exposure'
+            assert spec['Config']['User'] == '10001:10001', 'Runner not unprivileged'
+            result = call('start', '-a', ident, check=False)
+            removed = call('rm', ident, check=False)
+            if removed.returncode or call('container', 'inspect', ident, check=False).returncode == 0:
+                raise RuntimeError('Runner container was not removed')
+            created.remove(('container', runner_name))
+            return result
+        env = {'NL01R_RUN_ID': runid, 'NL01R_DB_PASSWORD': runner_password, 'NL01R_MARKER': marker}
+        bridge_ip = call('run', '--rm', '--network', 'bridge', '--entrypoint', 'python', image, '-c', 'import socket; print(socket.gethostbyname("host.docker.internal"))').stdout.strip()
+        net_env = {'CANARY_EXPECTED_DB_IP': db_ip, 'CANARY_UNAUTHORIZED_IP': canary_ip, 'CANARY_HOST_PORT': host_port, 'CANARY_HOST_IP': bridge_ip}
+        net_result = runner({**env, **net_env}, 'qualify')
+        assert net_result.returncode == 0, 'Runner network probe failed: ' + net_result.stderr[-500:]
+        print('PASS: inspected runner image, isolated network, no host mounts, unprivileged execution, and runner-origin DNS/network canaries')
+        if '--lifecycle' in sys.argv:
+            failed_migration = runner(env, 'migration-fail')
+            assert failed_migration.returncode != 0 and 'nl01r_intentionally_missing_table' in failed_migration.stderr, 'Injected migration did not fail as expected'
+            print('PASS: injected real Django migration failed and its runner container was removed')
+            if '--abort-after-migration-failure' in sys.argv:
+                raise RuntimeError('Intentional outer launcher abort after migration failure')
+            interrupted_name = network + '-interrupted'
+            args = ['create', '--name', interrupted_name, '--label', 'nl01r.owner=' + runid, '--network', network, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m']
+            for key, value in env.items(): args += ['-e', key + '=' + value]
+            created.append(('container', interrupted_name))
+            call(*args, image, 'interrupt')
+            interrupted_id = interrupted_name
+            call('start', interrupted_id)
+            for _ in range(40):
+                if 'SYNTHETIC_TEST_ACTIVE' in call('logs', interrupted_id, check=False).stdout:
+                    break
+                time.sleep(.25)
+            else:
+                raise RuntimeError('Interrupted runner did not connect')
+            if '--term-during-test' in sys.argv:
+                import os
+                os.kill(os.getpid(), signal.SIGTERM)
+            call('kill', interrupted_id)
+            call('rm', interrupted_id)
+            assert call('container', 'inspect', interrupted_id, check=False).returncode != 0, 'Interrupted runner remains'
+            created.remove(('container', interrupted_id))
+            print('PASS: guarded runner interrupted during active test and container removed')
+            retry = runner(env, 'marker-retry')
+            assert retry.returncode == 0, 'Live marker retry failed: ' + retry.stderr[-500:]
+            print(retry.stdout.strip())
+            lifecycle = runner(env, 'lifecycle')
+            print(lifecycle.stdout[-5000:])
+            print(lifecycle.stderr[-5000:])
+            assert lifecycle.returncode == 0, 'Synthetic Django lifecycle failed'
+            print('PASS: fixed synthetic Django lifecycle completed')
+            if '--app-migrate' in sys.argv:
+                app_migration = runner(env, 'app-migrate')
+                print(app_migration.stdout[-5000:])
+                print(app_migration.stderr[-5000:])
+                assert app_migration.returncode == 0, 'Application migration qualification failed'
+                print('PASS: guarded disposable application migration')
+                app_lifecycle = runner(env, 'app-lifecycle')
+                print(app_lifecycle.stdout[-3000:])
+                print(app_lifecycle.stderr[-3000:])
+                assert app_lifecycle.returncode == 0, 'Guarded application-settings synthetic test lifecycle failed'
+                print('PASS: application-settings synthetic test lifecycle completed')
+                if '--app-regressions' in sys.argv:
+                    application = runner(env, 'app-regressions')
+                    print(application.stdout[-10000:])
+                    print(application.stderr[-10000:])
+                    assert application.returncode == 0, 'Application regressions failed'
+                    print('PASS: fixed application regression label set')
+        good = runner(env)
+        assert good.returncode == 0, 'Live runner identity attestation failed: ' + good.stderr[-500:]
+        for changes in ({'NL01R_MARKER':'0'*64}, {'NL01R_DB_PASSWORD':'0'*48}, {'NL01R_RUN_ID':'0'*16}, {'PGHOST':'::1'}, {'NL01R_DB_HOST':'127.0.0.1'}, {'DATABASE_URL':'postgresql://127.0.0.1/postgres'}):
+            assert runner({**env, **changes}).returncode != 0, 'Runner accepted invalid identity or override'
+        assert runner(env, 'test').returncode != 0, 'Runner test safety stop failed'
+        print('PASS: live runner attestation, bad identity/credentials/marker and configuration overrides rejected; tests remain blocked')
+    print('PASS: restricted role identity, privileges and administrative database denial')
+    print('PASS: internal network, no published ports or persistent mounts')
+    print('PASS: owned database identity and authentication; wrong credentials and name rejected')
+    print('PASS: external synthetic PostgreSQL listener and host canary unreachable; positive controls passed')
+    print('LIMITATION: application test lifecycle and attestation-to-connection TOCTOU remain unqualified')
+finally:
+    server.shutdown()
+    server.server_close()
+    cleanup_failed = []
+    for kind, ident in reversed(created):
+        exists = call(kind, 'inspect', ident, check=False).returncode == 0
+        if exists:
+            spec = json.loads(call(kind, 'inspect', ident).stdout)[0]
+            labels = (spec['Config'].get('Labels') or {}) if kind == 'container' else (spec.get('Labels') or {})
+            if labels.get('nl01r.owner') != runid:
+                cleanup_failed.append(kind + ':' + ident + ':ownership-mismatch')
+                continue
+        result = (call('rm', '-f', ident, check=False) if kind == 'container' else call('network', 'rm', ident, check=False)) if exists else None
+        check = call(kind, 'inspect', ident, check=False)
+        if (result is not None and result.returncode) or check.returncode == 0:
+            cleanup_failed.append(kind + ':' + ident[:12])
+    if cleanup_failed:
+        raise RuntimeError('Owned resources require cleanup: ' + ', '.join(cleanup_failed))
+    print('Owned probe containers and networks removed and absence verified')
