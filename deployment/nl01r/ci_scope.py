@@ -9,4 +9,3 @@ def validate_ci_labels(labels):
     if not labels or len(labels) != len(set(labels)) or any(label not in CI_PACKAGE_LABELS for label in labels):
         raise RuntimeError("Unapproved CI test labels")
     return labels
-
