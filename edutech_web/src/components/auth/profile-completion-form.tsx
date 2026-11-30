@@ -188,7 +188,7 @@ export function ProfileCompletionForm({
     initialPincodeRaw,
   );
 
-  const [schoolCode, setSchoolCode] = useState(getString(registrationContext, "school_code"));
+  const [locationDeferred, setLocationDeferred] = useState(false);
   const [phone] = useState(getString(registrationContext, "phone"));
   const [country, setCountry] = useState(initialCountry);
   const [stateValue, setStateValue] = useState(initialState);
@@ -301,10 +301,7 @@ export function ProfileCompletionForm({
         ? "Teacher profile"
         : "Parent profile";
 
-  const selectedSchool =
-    registrationOptions.schools.find((school) => school.code === schoolCode) ?? null;
-  const selectedSchoolName =
-    selectedSchool?.name ?? registrationOptions.public_institute.name;
+  const selectedSchoolName = profile.institute_name ?? registrationOptions.public_institute.name;
 
   const availableCountries = useMemo(
     () => locationCatalog.map((option) => option.country),
@@ -348,14 +345,15 @@ export function ProfileCompletionForm({
   );
   const visibleFieldErrors = useMemo(() => {
     const nextErrors = { ...state.fieldErrors };
-
-    if (country) delete nextErrors.country;
-    if (stateValue) delete nextErrors.state;
-    if (city) delete nextErrors.city;
-    if (pincode) delete nextErrors.pincode;
+    if (locationDeferred) {
+      delete nextErrors.country;
+      delete nextErrors.state;
+      delete nextErrors.city;
+      delete nextErrors.pincode;
+    }
 
     return nextErrors;
-  }, [city, country, pincode, state.fieldErrors, stateValue]);
+  }, [locationDeferred, state.fieldErrors]);
   const shouldShowErrorBanner =
     Boolean(state.message) || Object.keys(visibleFieldErrors).length > 0;
 
@@ -435,6 +433,7 @@ export function ProfileCompletionForm({
     submission.set("state", stateValue);
     submission.set("city", city);
     submission.set("pincode", pincode);
+    submission.set("location_deferred", String(locationDeferred));
     submission.set("subject_interests", studentSubjects.join(","));
     submission.set("teaching_scope", teacherScope.join(","));
 
@@ -511,21 +510,7 @@ export function ProfileCompletionForm({
               <p>These fields shape your content lane, reports, and dashboard defaults.</p>
             </div>
 
-            <label className="registrationField">
-              <span>School / institute</span>
-              <select
-                name="school_code"
-                onChange={(event) => setSchoolCode(event.target.value)}
-                value={schoolCode}
-              >
-                <option value="">Use the default public institute</option>
-                {registrationOptions.schools.map((school) => (
-                  <option key={school.id} value={school.code}>
-                    {school.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <p>Institute: {selectedSchoolName}</p>
 
             {profile.role === "student" ? (
               <>
@@ -715,8 +700,15 @@ export function ProfileCompletionForm({
             <div className="registrationSectionHeader">
               <strong>Location confirmation</strong>
               <p>Choose location in order. Each dropdown unlocks the next one so validation stays guided.</p>
+              {profile.role === "student" ? (
+                <label>
+                  <input type="checkbox" checked={locationDeferred} onChange={(event) => setLocationDeferred(event.target.checked)} />
+                  My location is not listed; continue without confirming it.
+                </label>
+              ) : null}
             </div>
 
+            {!locationDeferred ? <>
             <div className="registrationFormRow">
               <label className="registrationField">
                 <span>Country</span>
@@ -791,6 +783,7 @@ export function ProfileCompletionForm({
                 </select>
               </label>
             </div>
+            </> : null}
 
             <label className="registrationField">
               <span>Timezone</span>

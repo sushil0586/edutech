@@ -249,8 +249,8 @@ export const homePageContent = {
         icon: "T",
         title: "Teacher onboarding",
         subtitle: "Teaching focus",
-        body: "Teachers register with the details needed for exam creation and review.",
-        href: "/signup?role=teacher",
+        body: "Teachers receive access from their institute administrator for exam creation and review.",
+        href: "/login?role=teacher",
       },
       {
         icon: "I",
@@ -346,10 +346,10 @@ export const portalAccessLanes = [
     description:
       "Teachers create a teaching profile and open the teaching workspace.",
     loginHref: "/login?role=teacher",
-    signupHref: "/signup?role=teacher",
+    signupHref: "/login?role=teacher",
     ctaLabel: "Continue to teacher login",
     note:
-      "Public and guided. It asks only for the details needed to shape the teaching workspace.",
+      "Teacher access is provided by an institute administrator.",
     highlights: [
       "Exam creation",
       "Question bank",

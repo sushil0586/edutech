@@ -33,7 +33,7 @@ def _convert_numeric_strings(value):
     if isinstance(value, list):
         return [_convert_numeric_strings(item) for item in value]
     if isinstance(value, dict):
-        return {key: _convert_numeric_strings(item) for key, item in value.items()}
+        return {key: item if key == "metadata" else _convert_numeric_strings(item) for key, item in value.items()}
     if isinstance(value, str):
         try:
             if "." in value and all(part.isdigit() for part in value.split(".", 1)):

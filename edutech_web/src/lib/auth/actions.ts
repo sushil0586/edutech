@@ -178,6 +178,7 @@ export async function completeProfileAction(
   const state = String(formData.get("state") ?? "").trim();
   const city = String(formData.get("city") ?? "").trim();
   const pincode = String(formData.get("pincode") ?? "").trim();
+  const locationDeferred = formData.get("location_deferred") === "true" && role === "student";
   const timezone = String(formData.get("timezone") ?? "").trim();
   const classLevel = String(formData.get("class_level") ?? "").trim();
   const board = String(formData.get("board") ?? "").trim();
@@ -200,10 +201,12 @@ export async function completeProfileAction(
     role,
   };
 
-  if (!country) nextState.fieldErrors.country = "Country is required.";
-  if (!state) nextState.fieldErrors.state = "State is required.";
-  if (!city) nextState.fieldErrors.city = "City is required.";
-  if (!pincode) nextState.fieldErrors.pincode = "Pincode is required.";
+  if (!locationDeferred) {
+    if (!country) nextState.fieldErrors.country = "Country is required.";
+    if (!state) nextState.fieldErrors.state = "State is required.";
+    if (!city) nextState.fieldErrors.city = "City is required.";
+    if (!pincode) nextState.fieldErrors.pincode = "Pincode is required.";
+  }
 
   if (role === "student") {
     if (!classLevel) nextState.fieldErrors.class_level = "Class level is required.";
@@ -234,6 +237,7 @@ export async function completeProfileAction(
       state,
       city,
       pincode,
+      location_deferred: locationDeferred,
       timezone,
       class_level: classLevel,
       board,

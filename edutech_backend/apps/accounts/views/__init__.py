@@ -322,6 +322,7 @@ class PublicRegisterView(APIView):
             },
         ),
     )
+    @transaction.atomic
     def post(self, request):
         serializer = PublicRegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -417,7 +418,10 @@ class OnboardingProfileView(APIView):
             },
         ),
     )
+    @transaction.atomic
     def patch(self, request):
+        # Serialize competing completions before validating location state.
+        request.user.account_profile = AccountProfile.objects.select_for_update().get(user=request.user)
         serializer = OnboardingProfileSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         account_profile = serializer.save()

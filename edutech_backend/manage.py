@@ -6,6 +6,15 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    # The designated local Test database has unknown retained contents. Django's
+    # normal test setup may drop/recreate it, including with --noinput. Keep the
+    # entry point closed until a reviewed persistent-database runner exists.
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        raise SystemExit(
+            "Backend tests are temporarily disabled: the persistent Test database "
+            "has not been qualified for safe execution. See "
+            "docs/release-readiness/EDU-01D/REPORT.md."
+        )
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
     if os.environ.get("DJANGO_SETTINGS_MODULE") == "config.settings.dev":
         os.environ.setdefault("DJANGO_DEBUG", "True")

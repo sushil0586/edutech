@@ -1,6 +1,8 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -14,6 +16,9 @@ User = get_user_model()
 
 class TokenLifecycleSecurityTests(TestCase):
     def setUp(self):
+        if not isinstance(caches["default"], LocMemCache):
+            raise RuntimeError("Tests require a local in-memory cache")
+        cache.clear()
         self.client = APIClient()
         self.user = User.objects.create_user(
             username="token-lifecycle-user",

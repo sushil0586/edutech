@@ -103,7 +103,7 @@ select_scope() {
     [[ -z "$path" ]] && continue
 
     case "$path" in
-      .github/workflows/*|scripts/ci_backend_scoped_tests.sh)
+      .github/workflows/*|scripts/ci_backend_scoped_tests.sh|deployment/nl01r/*)
         run_all=true
         return
         ;;
@@ -133,23 +133,21 @@ select_scope() {
 }
 
 run_tests() {
-  cd "$BACKEND_DIR"
-
   if [[ "$run_all" == "true" ]]; then
-    echo "Running full backend test suite."
-    printf ' - %s\n' "${ALL_TEST_MODULES[@]}"
-    python manage.py test --noinput "${ALL_TEST_MODULES[@]}"
-    return
+    test_modules=("${ALL_TEST_MODULES[@]}")
+  elif [[ -z "${test_modules[0]+x}" ]]; then
+    echo "No backend code changes detected; running guarded system and migration checks without application tests."
   fi
-
-  if [[ ${#test_modules[@]} -eq 0 ]]; then
-    echo "No backend code changes detected that require Django tests. Skipping scoped backend test step."
-    return
+  echo "Running guarded backend tests for packages:"
+  if [[ -n "${test_modules[0]+x}" ]]; then printf ' - %s\n' "${test_modules[@]}"; fi
+  local -a options=(--runner --lifecycle --app-migrate)
+  local module
+  if [[ -n "${test_modules[0]+x}" ]]; then
+    for module in "${test_modules[@]}"; do options+=("--ci-label=$module"); done
   fi
-
-  echo "Running scoped backend tests for modules:"
-  printf ' - %s\n' "${test_modules[@]}"
-  python manage.py test --noinput "${test_modules[@]}"
+  PYTHONPATH="$ROOT_DIR/deployment/nl01r" python3 -m unittest discover -s "$ROOT_DIR/deployment/nl01r" -p test_ci_scope.py
+  python3 "$ROOT_DIR/deployment/nl01r/build_runner.py"
+  python3 -u "$ROOT_DIR/deployment/nl01r/probe_docker_boundary.py" "${options[@]}"
 }
 
 parse_args "$@"

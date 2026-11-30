@@ -296,7 +296,7 @@ export default async function MarketingDetailPage({
                   Login
                 </Link>
                 <Link className="button buttonPrimary" href={lane.signupHref}>
-                  Sign up
+                  {lane.role === "teacher" ? "Teacher login" : "Sign up"}
                 </Link>
               </div>
             </article>

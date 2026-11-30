@@ -17,13 +17,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Require controlled staging admission
+        if: github.event_name == 'pull_request'
+        run: |
+          echo "::error::BLOCKED: staging browser smoke requires controlled admission and designated QA credentials. Run by workflow_dispatch after admission."
+          exit 1
+
       - name: Resolve smoke environment
         id: smoke-env
         shell: bash
         run: |
           if [ -z "${{ secrets.PLAYWRIGHT_BASE_URL }}" ]; then
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Playwright smoke run because PLAYWRIGHT_BASE_URL is not configured."
+            echo "::error::BLOCKED: PLAYWRIGHT_BASE_URL is not configured."
+            exit 1
           else
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
@@ -54,7 +60,15 @@ jobs:
           PLAYWRIGHT_TEACHER_PASSWORD: ${{ secrets.PLAYWRIGHT_TEACHER_PASSWORD }}
           PLAYWRIGHT_STUDENT_USERNAME: ${{ secrets.PLAYWRIGHT_STUDENT_USERNAME }}
           PLAYWRIGHT_STUDENT_PASSWORD: ${{ secrets.PLAYWRIGHT_STUDENT_PASSWORD }}
-        run: npm run test:e2e:smoke
+        shell: bash
+        run: |
+          for credential_var in PLAYWRIGHT_INSTITUTE_USERNAME PLAYWRIGHT_INSTITUTE_PASSWORD PLAYWRIGHT_TEACHER_USERNAME PLAYWRIGHT_TEACHER_PASSWORD PLAYWRIGHT_STUDENT_USERNAME PLAYWRIGHT_STUDENT_PASSWORD; do
+            if [[ -z "${!credential_var:-}" ]]; then
+              echo "::error::BLOCKED: designated QA credential $credential_var is required."
+              exit 1
+            fi
+          done
+          npm run test:e2e:smoke
 
       - name: Upload Playwright report
         if: always() && steps.smoke-env.outputs.should_run == 'true'

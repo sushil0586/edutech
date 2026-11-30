@@ -111,6 +111,10 @@ DATABASES = {
     }
 }
 
+# Database tests are intentionally unavailable until the persistent Test
+# database's contents and the isolated runner have been qualified.
+TEST_RUNNER = "common.test_safety.BlockedDatabaseTestRunner"
+
 REDIS_CACHE_URL = config("REDIS_CACHE_URL", default="")
 if REDIS_CACHE_URL:
     CACHES = {

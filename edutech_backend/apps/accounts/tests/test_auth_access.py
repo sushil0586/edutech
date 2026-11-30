@@ -2,7 +2,8 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -34,6 +35,9 @@ User = get_user_model()
 
 class AuthenticationAccessControlTestCase(TestCase):
     def setUp(self):
+        if not isinstance(caches["default"], LocMemCache):
+            raise RuntimeError("Tests require a local in-memory cache")
+        cache.clear()
         self.builder = AcademicAssessmentBuilder()
         self.context = self.builder.build_full_flow_entities()
         self.exam = sync_total_marks_from_questions(self.context["exam"])
@@ -486,6 +490,54 @@ class AuthenticationAccessControlTestCase(TestCase):
         self.assertEqual(available_response.data[0]["attempts_used"], 1)
         self.assertTrue(available_response.data[0]["access_key_enabled"])
         self.assertIn("server_time", available_response.data[0])
+
+    def test_exam_listing_is_tenant_scoped_and_does_not_write_unlock_states(self):
+        draft = self.builder.create_exam(
+            self.context["institute"], self.context["academic_year"],
+            self.context["program"], self.context["cohort"], self.context["subject"],
+            title="Unreleased exam", code="UNRELEASED-QA",
+        )
+        for exam, institute, subject in (
+            (self.exam, self.context["institute"], self.context["subject"]),
+            (draft, self.context["institute"], self.context["subject"]),
+            (self.other_context["exam"], self.other_context["institute"], None),
+        ):
+            ContentAccessPolicy.objects.create(
+                institute=institute, subject=subject, content_type="exam",
+                content_key=str(exam.id), content_label=exam.title,
+                policy_type="stars_only", star_cost=120,
+            )
+
+        def states():
+            return list(StudentUnlockState.objects.order_by("id").values())
+
+        baseline = states()
+        original_assignment_mode = self.exam.assignment_mode
+        self.assertEqual(self.client.get("/api/v1/student/exams/available/").status_code, 401)
+        self.assertEqual(states(), baseline)
+        self.client.force_authenticate(user=self.student_user)
+        for mode in (InstituteManagementMode.PRIVATE_INSTITUTE_MANAGED,
+                     InstituteManagementMode.PUBLIC_INSTITUTE_MANAGED):
+            with self.subTest(management_mode=mode):
+                institute = self.context["institute"]
+                institute.management_mode = mode
+                institute.save(update_fields=["management_mode"])
+                response = self.client.get("/api/v1/student/exams/available/")
+                self.assertEqual(response.status_code, 200)
+                ids = {str(item["id"]) for item in response.data}
+                self.assertIn(str(self.exam.id), ids)
+                self.assertNotIn(str(draft.id), ids)
+                self.assertNotIn(str(self.other_context["exam"].id), ids)
+                self.assertEqual(states(), baseline)
+
+                self.exam.assignment_mode = "selected_students"
+                self.exam.save(update_fields=["assignment_mode", "updated_at"])
+                ineligible = self.client.get("/api/v1/student/exams/available/")
+                self.assertEqual(ineligible.status_code, 200)
+                self.assertNotIn(str(self.exam.id), {str(item["id"]) for item in ineligible.data})
+                self.assertEqual(states(), baseline)
+                self.exam.assignment_mode = original_assignment_mode
+                self.exam.save(update_fields=["assignment_mode", "updated_at"])
 
     def test_student_available_exam_discovery_payload_is_lightweight(self):
         self._authenticate_with_token("student-auth", "Student@123")
@@ -1090,6 +1142,12 @@ class AuthenticationAccessControlTestCase(TestCase):
         available_response = self.client.get("/api/v1/student/exams/available/")
         self.assertEqual(available_response.status_code, 200)
         self.assertFalse(unlock_state_queryset.exists())
+        for query in ("", "?dashboard=true", "?catalog=true", "?discovery=true", "?compact=true"):
+            with self.subTest(query=query):
+                repeated = self.client.get(f"/api/v1/student/exams/available/{query}")
+                self.assertEqual(repeated.status_code, 200)
+                self.assertIn(str(fresh_exam.id), [str(item["id"]) for item in repeated.data])
+                self.assertFalse(unlock_state_queryset.exists())
         payload = next(
             item for item in available_response.data if str(item["id"]) == str(fresh_exam.id)
         )
@@ -1182,6 +1240,17 @@ class AuthenticationAccessControlTestCase(TestCase):
             unlock_response.data["data"]["unlock_state"]["status"],
             "unlocked",
         )
+
+        state = StudentUnlockState.objects.get(
+            student=self.context["student"], content_type="exam", content_key=str(fresh_exam.id)
+        )
+        before = (state.pk, state.status, state.updated_at)
+        listing = self.client.get("/api/v1/student/exams/available/")
+        self.assertEqual(listing.status_code, 200)
+        listed_exam = next(item for item in listing.data if str(item["id"]) == str(fresh_exam.id))
+        self.assertTrue(listed_exam["economy_access"]["is_unlocked"])
+        state.refresh_from_db()
+        self.assertEqual((state.pk, state.status, state.updated_at), before)
 
         unlocked_start_response = self.client.post(
             "/api/v1/attempts/start/",
@@ -1672,6 +1741,9 @@ class AuthenticationAccessControlTestCase(TestCase):
 
 class CredentialManagementApiTestCase(TestCase):
     def setUp(self):
+        if not isinstance(caches["default"], LocMemCache):
+            raise RuntimeError("Tests require a local in-memory cache")
+        cache.clear()
         self.builder = AcademicAssessmentBuilder()
         self.context = self.builder.build_full_flow_entities()
         self.platform_admin_user, _ = self.builder.create_platform_admin_account(
