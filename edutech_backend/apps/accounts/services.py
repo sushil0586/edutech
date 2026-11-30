@@ -557,8 +557,8 @@ def upsert_account_acquisition(
 @transaction.atomic
 def create_public_registration_account(validated_data):
     role = validated_data["role"]
-    if role == AccountRole.TEACHER:
-        raise ValidationError({"role": ["Teacher accounts must be created by an institute administrator."]})
+    if role != AccountRole.STUDENT:
+        raise ValidationError({"role": ["Public registration is available to students only. Contact your institute administrator for other accounts."]})
     email = validated_data["email"]
     first_name = validated_data["first_name"].strip()
     last_name = validated_data.get("last_name", "").strip()
@@ -566,7 +566,7 @@ def create_public_registration_account(validated_data):
     password = validated_data["password"]
 
     institute = _resolve_public_registration_institute(validated_data)
-    selected_school_name = validated_data.get("school_name", "").strip() or institute.name
+    selected_school_name = institute.name
     selected_school_code = institute.code
     username = email
     user = User.objects.create_user(
@@ -657,6 +657,8 @@ def merge_registration_context(profile, **updates):
             cleaned = [str(item).strip() for item in value if str(item).strip()]
             if cleaned:
                 context[key] = cleaned
+        elif isinstance(value, bool):
+            context[key] = value
         elif value:
             context[key] = value
     profile.registration_context = context
@@ -664,21 +666,13 @@ def merge_registration_context(profile, **updates):
 
 
 @transaction.atomic
-@transaction.atomic
 def complete_public_onboarding(account_profile, validated_data):
     role = account_profile.role
     user = account_profile.user
 
-    school_code = (validated_data.get("school_code") or "").strip()
-    school_name = (validated_data.get("school_name") or "").strip()
-    if school_code and not school_name:
-        school = Institute.objects.filter(code__iexact=school_code).first()
-        if school:
-            school_name = school.name
-    if not school_code:
-        school_code = account_profile.institute.code if account_profile.institute_id else ""
-    if not school_name:
-        school_name = account_profile.institute.name if account_profile.institute_id else ""
+    # Account membership, not caller-supplied onboarding text, is authoritative.
+    school_code = account_profile.institute.code if account_profile.institute_id else ""
+    school_name = account_profile.institute.name if account_profile.institute_id else ""
 
     confirmed_country = validated_data.get("country", "").strip()
     confirmed_state = validated_data.get("state", "").strip()
@@ -697,6 +691,7 @@ def complete_public_onboarding(account_profile, validated_data):
         pincode=confirmed_pincode,
         timezone_name=confirmed_timezone,
         phone=phone,
+        location_deferred=validated_data.get("location_deferred", False),
     )
     upsert_account_location(
         account_profile,
@@ -704,7 +699,7 @@ def complete_public_onboarding(account_profile, validated_data):
         confirmed_state=confirmed_state,
         confirmed_city=confirmed_city,
         confirmed_pincode=confirmed_pincode,
-        confirmed_timezone=confirmed_timezone,
+        confirmed_timezone="" if validated_data.get("location_deferred") else confirmed_timezone,
     )
     upsert_account_acquisition(
         account_profile,

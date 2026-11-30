@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from django.core.exceptions import ValidationError
 
 from apps.accounts import services
+from apps.accounts.serializers import OnboardingProfileSerializer
 
 
 class PublicSignupBoundaryUnitTests(TestCase):
@@ -21,10 +22,11 @@ class PublicSignupBoundaryUnitTests(TestCase):
             with self.assertRaises(ValidationError):
                 services._resolve_public_registration_institute({"school_code": "CUSTOMER"})
 
-    def test_public_teacher_registration_is_rejected_before_account_creation(self):
+    def test_non_student_registration_is_rejected_before_account_creation(self):
         with patch.object(services.User.objects, "create_user") as create_user:
-            with self.assertRaises(ValidationError):
-                services.create_public_registration_account.__wrapped__({"role": "teacher"})
+            for role in ("teacher", "parent", "institute_admin", "platform_admin"):
+                with self.subTest(role=role), self.assertRaises(ValidationError):
+                    services.create_public_registration_account.__wrapped__({"role": role})
             create_user.assert_not_called()
 
     def test_custom_interest_catalog_includes_neet_and_jee_without_mutation(self):
@@ -38,3 +40,26 @@ class PublicSignupBoundaryUnitTests(TestCase):
             catalog = services.get_public_registration_catalog()
         self.assertEqual(catalog["student_exam_interests"], ["Olympiad", "neet", "JEE"])
         self.assertEqual(stored, ["Olympiad", "neet"])
+
+    def test_student_can_defer_location_without_creating_geography(self):
+        profile = SimpleNamespace(role="student", location_profile=None)
+        request = SimpleNamespace(user=SimpleNamespace(account_profile=profile))
+        data = {"class_level": "12", "board": "CBSE", "exam_interest": "NEET", "location_deferred": True, "city": "untrusted"}
+        serializer = OnboardingProfileSerializer(data=data, context={"request": request})
+        with patch('apps.accounts.serializers.resolve_location_selection') as resolve:
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            resolve.assert_not_called()
+        self.assertEqual(serializer.validated_data['city'], '')
+        self.assertTrue(serializer.validated_data['location_deferred'])
+
+    def test_deferral_does_not_override_confirmed_location(self):
+        profile = SimpleNamespace(role="student", location_profile=SimpleNamespace(confirmed_at=object()))
+        request = SimpleNamespace(user=SimpleNamespace(account_profile=profile))
+        serializer = OnboardingProfileSerializer(data={"class_level": "12", "board": "CBSE", "exam_interest": "JEE", "location_deferred": True}, context={"request": request})
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('location_deferred', serializer.errors)
+
+    def test_location_deferral_flag_can_be_cleared(self):
+        profile = SimpleNamespace(registration_context={"location_deferred": True})
+        services.merge_registration_context(profile, location_deferred=False)
+        self.assertIs(profile.registration_context['location_deferred'], False)

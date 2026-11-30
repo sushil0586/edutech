@@ -8,7 +8,7 @@ import {
   fetchRegistrationOptions,
   getPostAuthRedirectPath,
 } from "@/lib/auth/session";
-import { launchScopeStatement, publicPortalAccessLanes } from "@/lib/site-content";
+import { portalAccessLanes } from "@/lib/site-content";
 
 type SignupPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -30,7 +30,8 @@ export default async function SignupPage({ searchParams }: SignupPageProps) {
 
   const resolvedSearchParams = await searchParams;
   const role = resolveRole(resolvedSearchParams.role);
-  const initialRole = publicPortalAccessLanes.some((lane) => lane.role === role)
+  const signupLanes = portalAccessLanes.filter((lane) => lane.role === "student");
+  const initialRole = signupLanes.some((lane) => lane.role === role)
     ? role
     : undefined;
   const registrationOptions = await fetchRegistrationOptions().catch(() => null);
@@ -100,7 +101,7 @@ export default async function SignupPage({ searchParams }: SignupPageProps) {
       <div className="authCard authCardWide signupWorkspace">
         <RegistrationHub
           initialRole={initialRole}
-          lanes={publicPortalAccessLanes}
+          lanes={signupLanes}
           registrationOptions={registrationOptions}
         />
         <PublicPolicyLinks />

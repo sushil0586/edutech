@@ -1,4 +1,6 @@
 from django.contrib.auth import get_user_model
+from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -18,10 +20,13 @@ User = get_user_model()
 
 class PublicRegistrationApiTestCase(TestCase):
     def setUp(self):
+        if not isinstance(caches["default"], LocMemCache):
+            raise RuntimeError("Tests require a local in-memory cache")
+        cache.clear()
         self.client = APIClient()
         self.registration_institute = Institute.objects.create(
-            name="Nexora Public School",
-            code="NPS",
+            name="Nexora Public Learning",
+            code="NEXORA-PUBLIC",
             email="nps@example.com",
         )
         self.country = Country.objects.create(name="India", code="IN", sort_order=10)
@@ -55,7 +60,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543210",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -78,8 +83,8 @@ class PublicRegistrationApiTestCase(TestCase):
         self.assertEqual(profile.role, "student")
         self.assertEqual(profile.institute_id, self.registration_institute.id)
         self.assertTrue(profile.registration_context)
-        self.assertEqual(profile.registration_context["school_code"], "NPS")
-        self.assertEqual(profile.registration_context["school_name"], "Nexora Public School")
+        self.assertEqual(profile.registration_context["school_code"], "NEXORA-PUBLIC")
+        self.assertEqual(profile.registration_context["school_name"], "Nexora Public Learning")
         self.assertEqual(profile.onboarding_status, "not_started")
         self.assertTrue(profile.profile_completion_required)
         self.assertEqual(profile.onboarding_role, "student")
@@ -96,65 +101,17 @@ class PublicRegistrationApiTestCase(TestCase):
         self.assertEqual(login_response.status_code, 200)
         self.assertTrue(login_response.data["user"]["profile_completion_required"])
 
-    def test_teacher_registration_creates_teacher_profile(self):
-        response = self.client.post(
-            "/api/v1/auth/register/",
-            {
-                "role": "teacher",
-                "first_name": "Neha",
-                "last_name": "Kapoor",
-                "email": "neha.teacher@example.com",
-                "phone": "9876500000",
-                "password": "Teacher@12345",
-                "confirm_password": "Teacher@12345",
-                "school_code": "NPS",
-            },
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["user"]["role"], "teacher")
-        self.assertEqual(response.data["user"]["onboarding_status"], "not_started")
-        self.assertTrue(response.data["user"]["profile_completion_required"])
-        self.assertIn("location_context", response.data["user"])
-        self.assertIn("acquisition_context", response.data["user"])
-
-        profile = AccountProfile.objects.get(user__username="neha.teacher@example.com")
-        self.assertEqual(profile.role, "teacher")
-        self.assertIsNone(profile.teacher_profile_id)
-        self.assertEqual(profile.registration_context["school_code"], "NPS")
-        self.assertEqual(profile.registration_context["school_name"], "Nexora Public School")
-        self.assertEqual(profile.onboarding_role, "teacher")
-        self.assertFalse(TeacherProfile.objects.filter(email="neha.teacher@example.com").exists())
-
-    def test_parent_registration_creates_parent_profile(self):
-        response = self.client.post(
-            "/api/v1/auth/register/",
-            {
-                "role": "parent",
-                "first_name": "Rakesh",
-                "last_name": "Sharma",
-                "email": "rakesh.parent@example.com",
-                "phone": "9876555555",
-                "password": "Parent@12345",
-                "confirm_password": "Parent@12345",
-                "school_code": "NPS",
-            },
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["user"]["role"], "parent")
-
-        profile = AccountProfile.objects.get(user__username="rakesh.parent@example.com")
-        self.assertEqual(profile.role, "parent")
-        self.assertEqual(profile.registration_context["school_code"], "NPS")
-        self.assertEqual(profile.registration_context["school_name"], "Nexora Public School")
-        self.assertTrue(profile.institute_id)
-        self.assertIn("parent_context", response.data["user"])
-        self.assertIsNone(response.data["user"]["parent_context"]["parent_profile_id"])
-        self.assertTrue(response.data["user"]["profile_completion_required"])
-        self.assertFalse(ParentProfile.objects.filter(account_profile=profile).exists())
+    def test_non_student_public_registration_is_rejected(self):
+        for role in ("teacher", "parent", "institute_admin", "platform_admin"):
+            with self.subTest(role=role):
+                response = self.client.post(
+                    "/api/v1/auth/register/",
+                    {"role": role, "first_name": "QA", "email": f"{role}@example.com", "phone": "9876500000", "password": "Example@12345", "confirm_password": "Example@12345"},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("role", response.data)
+                self.assertFalse(User.objects.filter(email=f"{role}@example.com").exists())
 
     def test_student_registration_applies_valid_referral_code(self):
         response = self.client.post(
@@ -167,7 +124,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543210",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
                 "referral_code": "NEXORA-ABC123",
             },
             format="json",
@@ -193,7 +150,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9811111111",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
                 "signup_source": "public_web",
                 "landing_variant": "quick-signup-v2",
                 "platform": "web",
@@ -228,8 +185,8 @@ class PublicRegistrationApiTestCase(TestCase):
         self.assertEqual(acquisition.platform, "web")
         self.assertEqual(acquisition.utm_source, "google")
         self.assertEqual(acquisition.invite_code, "INVITE-001")
-        self.assertEqual(acquisition.school_name_text, "Nexora Public School")
-        self.assertEqual(acquisition.school_normalization_status, "matched_existing")
+        self.assertEqual(acquisition.school_name_text, "Nexora Public Learning")
+        self.assertEqual(acquisition.school_normalization_status, "public_default")
 
     def test_duplicate_email_is_rejected(self):
         self.client.post(
@@ -241,7 +198,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543210",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -249,13 +206,13 @@ class PublicRegistrationApiTestCase(TestCase):
         response = self.client.post(
             "/api/v1/auth/register/",
             {
-                "role": "teacher",
+                "role": "student",
                 "first_name": "Neha",
                 "email": "duplicate@example.com",
                 "phone": "9876500000",
                 "password": "Teacher@12345",
                 "confirm_password": "Teacher@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -325,7 +282,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543211",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -344,7 +301,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "city": "Delhi",
                 "pincode": "110001",
                 "timezone": "Asia/Kolkata",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -366,7 +323,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543210",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -385,7 +342,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "city": "Delhi",
                 "pincode": "110001",
                 "timezone": "Asia/Kolkata",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -435,7 +392,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543219",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -454,7 +411,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "city": "Delhi",
                 "pincode": "110001",
                 "timezone": "Asia/Kolkata",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -482,7 +439,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "city": "Delhi",
                 "pincode": "110001",
                 "timezone": "Asia/Kolkata",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -533,7 +490,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543220",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
                 "referral_code": referrer_code.code,
             },
             format="json",
@@ -551,7 +508,7 @@ class PublicRegistrationApiTestCase(TestCase):
             "city": "Delhi",
             "pincode": "110001",
             "timezone": "Asia/Kolkata",
-            "school_code": "NPS",
+            "school_code": "NEXORA-PUBLIC",
         }
 
         response = self.client.patch("/api/v1/onboarding/profile/", payload, format="json")
@@ -583,7 +540,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543221",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
                 "referral_code": "NOT-A-REAL-CODE",
             },
             format="json",
@@ -603,7 +560,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "city": "Delhi",
                 "pincode": "110001",
                 "timezone": "Asia/Kolkata",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -665,7 +622,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543222",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
                 "referral_code": cross_institute_code.code,
             },
             format="json",
@@ -685,7 +642,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "city": "Delhi",
                 "pincode": "110001",
                 "timezone": "Asia/Kolkata",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
             },
             format="json",
         )
@@ -747,7 +704,7 @@ class PublicRegistrationApiTestCase(TestCase):
                 "phone": "9876543223",
                 "password": "Student@12345",
                 "confirm_password": "Student@12345",
-                "school_code": "NPS",
+                "school_code": "NEXORA-PUBLIC",
                 "referral_code": referral_code.code,
             },
             format="json",
@@ -765,7 +722,7 @@ class PublicRegistrationApiTestCase(TestCase):
             "city": "Delhi",
             "pincode": "110001",
             "timezone": "Asia/Kolkata",
-            "school_code": "NPS",
+            "school_code": "NEXORA-PUBLIC",
         }
 
         response = self.client.patch("/api/v1/onboarding/profile/", payload, format="json")
@@ -791,21 +748,9 @@ class PublicRegistrationApiTestCase(TestCase):
         self.assertEqual(ReferralEvent.objects.count(), 1)
 
     def test_parent_onboarding_completion_creates_parent_profile_and_marks_account_complete(self):
-        registration = self.client.post(
-            "/api/v1/auth/register/",
-            {
-                "role": "parent",
-                "first_name": "Rakesh",
-                "last_name": "Sharma",
-                "email": "parent.complete@example.com",
-                "phone": "9999999999",
-                "password": "Parent@12345",
-                "confirm_password": "Parent@12345",
-                "school_code": "NPS",
-            },
-            format="json",
-        )
-        user = User.objects.get(username="parent.complete@example.com")
+        # Institutional users are provisioned by a trusted administrator.
+        user = User.objects.create_user(username="parent.complete@example.com", email="parent.complete@example.com", password="Example@12345", first_name="Rakesh")
+        AccountProfile.objects.create(user=user, role="parent", institute=self.registration_institute, profile_completion_required=True, onboarding_status="not_started")
         self.client.force_authenticate(user=user)
 
         response = self.client.patch(
@@ -829,21 +774,9 @@ class PublicRegistrationApiTestCase(TestCase):
         self.assertTrue(ParentProfile.objects.filter(account_profile=profile).exists())
 
     def test_teacher_onboarding_completion_creates_teacher_profile_and_marks_account_complete(self):
-        registration = self.client.post(
-            "/api/v1/auth/register/",
-            {
-                "role": "teacher",
-                "first_name": "Neha",
-                "last_name": "Kapoor",
-                "email": "teacher.complete@example.com",
-                "phone": "8888888888",
-                "password": "Teacher@12345",
-                "confirm_password": "Teacher@12345",
-                "school_code": "NPS",
-            },
-            format="json",
-        )
-        user = User.objects.get(username="teacher.complete@example.com")
+        # Institutional users are provisioned by a trusted administrator.
+        user = User.objects.create_user(username="teacher.complete@example.com", email="teacher.complete@example.com", password="Example@12345", first_name="Neha")
+        AccountProfile.objects.create(user=user, role="teacher", institute=self.registration_institute, profile_completion_required=True, onboarding_status="not_started")
         self.client.force_authenticate(user=user)
 
         response = self.client.patch(

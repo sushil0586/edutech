@@ -2132,7 +2132,10 @@ class StudentExamAvailabilitySerializer(serializers.ModelSerializer):
                     "unlock_state_status": "",
                 }
             else:
-                cache[cache_key] = resolve_exam_economy_access(student, obj)
+                cache[cache_key] = resolve_exam_economy_access(
+                    student, obj,
+                    persist_unlock_state=self.context.get("persist_unlock_state", True),
+                )
         return cache[cache_key]
 
     def _student_attempts(self, obj):
